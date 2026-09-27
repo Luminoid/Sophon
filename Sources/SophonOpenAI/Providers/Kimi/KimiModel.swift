@@ -2,12 +2,15 @@
 //  KimiModel.swift
 //  SophonOpenAI
 //
-//  Moonshot Kimi catalog and endpoints. Verified against platform.kimi.ai on
-//  2026-09-13: Kimi K3 (1M context) and K2.6 are the general models, the
-//  K2.7 Code pair is tuned for coding. The China site (api.moonshot.cn,
-//  billed in CNY with a ¥15 signup credit) and the international site
-//  (api.moonshot.ai, USD) are separate accounts and keys. Prices are the
-//  international list. JSON mode only (`json_object`).
+//  Moonshot Kimi catalog and endpoints. Verified against platform.kimi.ai and
+//  platform.kimi.com on 2026-09-23: Kimi K3 (1M context) and K2.6 are the
+//  general models, the K2.7 Code pair is tuned for coding; all four take
+//  images. The China site (api.moonshot.cn, billed in CNY with a ¥15 signup
+//  voucher) and the international site (api.moonshot.ai, USD) are separate
+//  accounts and keys. Prices are the international list. Moonshot also
+//  accepts strict `json_schema` (K2.6 is documented as occasionally unstable
+//  on it), but the endpoint stays on JSON mode (`json_object`) until a live
+//  run on both regions confirms the strict path.
 //
 
 import Foundation
@@ -25,7 +28,7 @@ public enum KimiModel: OpenAICompatibleModel {
     public static let recommendedFallback: Self = .kimiK3
 
     public static let freeAccess: LLMProviderFreeAccess = .trialCredit(
-        note: "¥15 signup credit on the China platform; international accounts are billed from the first token."
+        note: "¥15 voucher on the China platform after real-name verification (valid three months, not usable on kimi-k3); international accounts are billed from the first token."
     )
 
     public static func endpoint(region: OpenAIEndpointRegion) -> OpenAIEndpoint {
@@ -73,7 +76,6 @@ public enum KimiModel: OpenAICompatibleModel {
                 storageKey: "kimiK27Code",
                 generation: 2.7,
                 pricing: LLMModelPricing(input: 0.95, output: 4.00),
-                supportsImageInput: false,
                 contextWindow: 262_144
             )
         case .kimiK27CodeHighSpeed:
@@ -83,7 +85,6 @@ public enum KimiModel: OpenAICompatibleModel {
                 storageKey: "kimiK27CodeHighSpeed",
                 generation: 2.7,
                 pricing: LLMModelPricing(input: 1.90, output: 8.00),
-                supportsImageInput: false,
                 contextWindow: 262_144
             )
         case let .custom(id):

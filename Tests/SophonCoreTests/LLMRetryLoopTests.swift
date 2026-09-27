@@ -43,7 +43,8 @@ struct LLMRetryLoopTests {
         policy: LLMRetryPolicy = fastPolicy,
         canDownscaleImages: Bool = true,
         outcomes: [Error?],
-        headers: [String: String]? = nil
+        headers: [String: String]? = nil,
+        log: (SophonLogLevel, String) -> Void = { _, _ in }
     ) async throws -> (result: String, variants: [LLMRequestVariant]) {
         var remaining = outcomes
         var variants: [LLMRequestVariant] = []
@@ -55,7 +56,7 @@ struct LLMRetryLoopTests {
             initialModelID: "primary",
             fallbackModelID: "fallback",
             canDownscaleImages: canDownscaleImages,
-            log: { _, _ in },
+            log: log,
             buildRequest: { variant in
                 variants.append(variant)
                 return URLRequest(url: response.url ?? URL(fileURLWithPath: "/"))
@@ -68,6 +69,25 @@ struct LLMRetryLoopTests {
             }
         )
         return (result, variants)
+    }
+
+    @Test
+    func `A success logs one info line naming the model, the status, and the attempts`() async throws {
+        var lines: [(level: SophonLogLevel, message: String)] = []
+        _ = try await Self.run(outcomes: [FakeError.transient, nil], log: { lines.append(($0, $1)) })
+        let successLines = lines.filter { $0.message.contains("succeeded") }
+        #expect(successLines.count == 1)
+        #expect(successLines.first?.level == .info)
+        #expect(successLines.first?.message.contains("Fake test: primary succeeded in") == true)
+        #expect(successLines.first?.message.contains("(HTTP 200) after 2 attempts") == true)
+    }
+
+    @Test
+    func `A first-attempt success logs no attempt count`() async throws {
+        var lines: [String] = []
+        _ = try await Self.run(outcomes: [nil], log: { _, message in lines.append(message) })
+        #expect(lines.count == 1)
+        #expect(lines.first?.hasSuffix("(HTTP 200)") == true)
     }
 
     @Test

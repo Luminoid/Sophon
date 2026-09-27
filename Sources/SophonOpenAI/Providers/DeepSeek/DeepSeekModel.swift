@@ -3,11 +3,13 @@
 //  SophonOpenAI
 //
 //  DeepSeek catalog and endpoint. Verified against api-docs.deepseek.com on
-//  2026-09-13: `deepseek-flash` (V4.1 Flash, the only vision model) and
-//  `deepseek-v4-pro` are current; the `deepseek-chat` / `deepseek-reasoner`
-//  aliases retired 2026-07-24 and `deepseek-v4-flash` on 2026-09-10. Prices
-//  are the peak-hour list; off-peak hours bill at half. JSON mode only
-//  (`json_object`), no schema enforcement.
+//  2026-09-23: `deepseek-flash` (V4.1 Flash, the only vision model) and
+//  `deepseek-v4-pro` (kept in service past 2026-09-14) are current; the
+//  `deepseek-chat` / `deepseek-reasoner` aliases retired 2026-07-24 and
+//  `deepseek-v4-flash` on 2026-09-10 (its ID still answers, served by V4.1
+//  Flash). Prices are the peak-hour list; off-peak hours (and weekends and
+//  Chinese public holidays) bill at half. JSON mode only (`json_object`), no
+//  schema enforcement.
 //
 
 import Foundation

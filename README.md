@@ -143,21 +143,21 @@ Recommended defaults today: Gemini 3.8 Flash (fallback 3.5 Flash-Lite), GPT-5.6 
 
 ## Free access
 
-Users bring their own API key, so the out-of-box experience matters. As of 2026-09-13 (each catalog's `freeAccess` carries the same facts):
+Users bring their own API key, so the out-of-box experience matters. As of 2026-09-23 (each catalog's `freeAccess` carries the same facts):
 
 | Provider | Free access | Notes |
 |----------|-------------|-------|
-| Gemini ([pricing](https://ai.google.dev/gemini-api/docs/pricing)) | Permanent free tier | Flash, Flash-Lite, and 2.5 Pro models on an AI Studio key with no billing account; 3.1 Pro is paid-only |
-| Groq ([limits](https://console.groq.com/docs/rate-limits)) | Permanent free plan | Every production model, for example gpt-oss-120b at 30 RPM, 1K RPD, 200K TPD; no card |
-| Mistral | Permanent free plan | Experiment plan: every model, about 1 request per second, opt into data training |
+| Gemini ([pricing](https://ai.google.dev/gemini-api/docs/pricing)) | Permanent free tier | 3.x Flash and Flash-Lite models on an AI Studio key with no billing account; 3.1 Pro is paid-only, and the 2.5 models answer only projects that used them before 2026-09-18 |
+| Groq ([limits](https://console.groq.com/docs/rate-limits)) | Permanent free plan | Every production model, for example gpt-oss-120b at 30 RPM, 1K RPD, 200K TPD; a payment method only to upgrade to the Developer tier |
+| Mistral | Permanent free plan | Free mode (the default for new accounts): every model within limits shown in the console; data may be used for training unless you opt out |
 | OpenRouter ([limits](https://openrouter.ai/docs/api-reference/limits)) | Permanent free models | IDs ending in `:free`: 20 RPM, 50 RPD (1,000 RPD after a one-time $10 credit); the roster rotates |
-| GLM ([pricing](https://docs.z.ai/guides/overview/pricing)) | Permanent free models | glm-4.7-flash, glm-4.5-flash, glm-4.6v-flash at about 1 request per second |
+| GLM ([pricing](https://docs.z.ai/guides/overview/pricing)) | Permanent free models | glm-4.7-flash and glm-4.6v-flash at a low, undocumented concurrency (glm-4.5-flash only on Z.ai) |
 | Qwen ([quota](https://help.aliyun.com/zh/model-studio/new-free-quota)) | New-user quota | 1M tokens per model for 90 days, on the China site (Beijing) and the international site (Singapore) |
 | Doubao | New-user quota | 500K tokens per model for new Volcengine Ark accounts |
 | DeepSeek ([pricing](https://api-docs.deepseek.com/quick_start/pricing)) | Signup credit | Off-peak hours bill at half price |
-| Kimi | Signup credit | ¥15 on the China platform |
-| OpenAI ([pricing](https://developers.openai.com/api/docs/pricing)) | Trial credit | One-time $15 for new accounts; complimentary daily tokens for organizations that opt into data sharing |
-| Claude | Trial credit | One-time $5 for new Console accounts |
+| Kimi | Signup credit | ¥15 voucher on the China platform after real-name verification, valid three months, not usable on kimi-k3 |
+| OpenAI ([pricing](https://developers.openai.com/api/docs/pricing)) | Trial credit | A rate-limited free trial tier for new accounts (no published amount); complimentary daily tokens for organizations that opt into data sharing, on GPT-5 and older models |
+| Claude | Trial credit | A small free credit for new Console accounts; usage is prepaid afterwards |
 
 Not in the catalogs but reachable through `OpenAIEndpoint(...)` plus `.custom(id)`: SiliconFlow, Tencent Hunyuan, Baidu Qianfan, MiniMax, Xiaomi MiMo, NVIDIA NIM, and local servers.
 
@@ -176,13 +176,15 @@ Retry behavior is a parameter, not a baked-in default. Set it per app in the con
 
 Either way, a retired model persists a reset of the stored selection to `fallbackModel`, so the user's next call succeeds. Gemini treats every 404 as a retired model; the OpenAI-compatible and Claude clients reset only when the error body names the model, so a mistyped base URL never touches the user's selection.
 
+Every call logs one `.info` line on success through the configuration's `logHandler` (provider, label, model, elapsed time, HTTP status, and the attempt count when it retried); retries and failures log where they happen, and model listings log how many models came back. Raw model output only ever appears at `.debug`, which the default handler logs privately.
+
 ## Error copy
 
 `GeminiError`, `OpenAIError`, and `AnthropicError` descriptions resolve from localized strings (en, es, zh-Hans, zh-Hant) with app-neutral wording: provider-flavored lines live in each provider target, and the cases every provider shares (parse failure, rate limit, network error, image encoding, empty input, truncation, oversized request, locked Keychain) come from `LLMErrorCopy` in `SophonCore`. The OpenAI-compatible copy names the endpoint ("Groq API key not set"). A key the Keychain refuses to read (device locked) is `apiKeyInaccessible`, not "API key not set"; `configuration.apiKeyStatus()` tells the two apart. Apps that want feature-specific copy ("Gemini returned a trip we couldn't read") map the cases at their feature layer.
 
 ## Example App
 
-The `Example/` directory contains a small iOS catalog app exercising the package end to end: a provider picker (all fourteen endpoints, China regions included), API key and model settings with catalog metadata and live model listing (OpenRouter lists its free roster), schema-constrained structured output, multi-turn chat, and the offline JSON extractor (no API key needed). It uses [XcodeGen](https://github.com/yonaskolb/XcodeGen) to generate the Xcode project:
+The `Example/` directory contains a small iOS catalog app exercising the package end to end: a provider list (all fourteen endpoints, China regions included, grouped by how each can be used for free) with per-provider API key and model settings (the stored key shows its last four characters, can be revealed in full, and copies to a device-local clipboard that clears after a minute), catalog metadata, and live model listing (OpenRouter lists its free roster, and any listed ID can be picked as a custom model), a provider-and-model picker on the generation pages, schema-constrained structured output, multi-turn chat with a menu of test messages that each carry a catch (a letter count, a negative constraint, an instruction hidden in the data, a two-turn recall), and the offline JSON extractor (no API key needed). Key actions and Sophon's own lines land in one `os.Logger` subsystem (`dev.luminoid.sophon.example`), the way an app bridges `logHandler` to its logger. It uses [XcodeGen](https://github.com/yonaskolb/XcodeGen) to generate the Xcode project:
 
 ```bash
 cd Example

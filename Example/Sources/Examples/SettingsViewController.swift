@@ -2,288 +2,90 @@
 //  SettingsViewController.swift
 //  SophonExample
 //
-//  Provider selection, API key storage (SophonKeychain via the configuration),
-//  feature toggle, model selection through the provider's model store, and a
-//  live model listing.
+//  The provider list: every endpoint the example offers, grouped by how it
+//  can be used without paying, each row showing its key state and model. A
+//  row opens that provider's settings page.
 //
 
-import SophonCore
 import UIKit
 
-final class SettingsViewController: ExamplePageViewController {
+final class SettingsViewController: UIViewController, UITableViewDataSource, UITableViewDelegate {
     // MARK: - Properties
 
-    private var provider: ExampleProviderDescriptor { ExampleProviders.selected }
-    private var listTask: Task<Void, Never>?
-
-    private lazy var providerButton: UIButton = {
-        var config = UIButton.Configuration.gray()
-        config.cornerStyle = .medium
-        config.buttonSize = .large
-        let button = UIButton(configuration: config)
-        button.showsMenuAsPrimaryAction = true
-        button.accessibilityLabel = "Provider"
-        button.accessibilityHint = "Opens a list of providers."
-        return button
-    }()
-
-    private lazy var accessLabel = makeFootnoteLabel()
-
-    private lazy var keyField: UITextField = {
-        let field = UITextField()
-        field.borderStyle = .roundedRect
-        field.isSecureTextEntry = true
-        field.autocorrectionType = .no
-        field.autocapitalizationType = .none
-        field.font = .preferredFont(forTextStyle: .body)
-        field.adjustsFontForContentSizeCategory = true
-        return field
-    }()
-
-    private lazy var deleteButton: UIButton = {
-        let button = makeSecondaryButton("Delete") { [weak self] in self?.deleteKey() }
-        button.role = .destructive
-        return button
-    }()
-
-    /// Inline confirmation under the Save/Delete row; the Status section is off-screen on phones.
-    private lazy var keyStatusLabel: UILabel = {
-        let label = makeFootnoteLabel()
-        label.isHidden = true
-        return label
-    }()
-
-    private lazy var enabledSwitch: UISwitch = {
-        let toggle = UISwitch()
-        toggle.addAction(UIAction { [weak self] _ in
-            guard let self else { return }
-            provider.configuration.setEnabled(enabledSwitch.isOn)
-            refreshStatus()
-        }, for: .valueChanged)
-        return toggle
-    }()
-
-    private lazy var toggleLabel: UILabel = {
-        let label = UILabel()
-        label.font = .preferredFont(forTextStyle: .body)
-        label.adjustsFontForContentSizeCategory = true
-        return label
-    }()
-
-    private lazy var modelButton: UIButton = {
-        var config = UIButton.Configuration.gray()
-        config.cornerStyle = .medium
-        config.buttonSize = .large
-        let button = UIButton(configuration: config)
-        button.showsMenuAsPrimaryAction = true
-        button.accessibilityLabel = "Model"
-        button.accessibilityHint = "Opens a list of models."
-        return button
-    }()
-
-    private lazy var fetchButton = makeSecondaryButton("Fetch models from the API") { [weak self] in self?.fetchModels() }
-    private lazy var listingLabel = makeFootnoteLabel()
-    private lazy var listedModelsTextView = makeResultTextView()
-
-    private lazy var statusLabel: UILabel = {
-        let label = UILabel()
-        label.font = .preferredFont(forTextStyle: .body)
-        label.adjustsFontForContentSizeCategory = true
-        label.numberOfLines = 0
-        return label
-    }()
-
-    // MARK: - Init
-
-    deinit {
-        listTask?.cancel()
+    /// Groups in ExampleAccessGroup order, providers in ExampleProviders.all order; empty groups are dropped.
+    private let sections: [(group: ExampleAccessGroup, providers: [ExampleProviderDescriptor])] = ExampleAccessGroup.allCases.compactMap { group in
+        let providers = ExampleProviders.all.filter { $0.accessGroup == group }
+        return providers.isEmpty ? nil : (group, providers)
     }
+
+    private lazy var tableView: UITableView = {
+        let tableView = UITableView(frame: .zero, style: .insetGrouped)
+        tableView.dataSource = self
+        tableView.delegate = self
+        tableView.register(UITableViewCell.self, forCellReuseIdentifier: "cell")
+        return tableView
+    }()
 
     // MARK: - Lifecycle
 
     override func viewDidLoad() {
         super.viewDidLoad()
+        view.backgroundColor = .systemGroupedBackground
 
-        addSectionHeader("Provider")
-        stackView.addArrangedSubview(providerButton)
-        stackView.addArrangedSubview(accessLabel)
-
-        addSectionHeader("API Key")
-        stackView.addArrangedSubview(keyField)
-        let buttonRow = UIStackView(arrangedSubviews: [
-            makeActionButton("Save") { [weak self] in self?.saveKey() },
-            deleteButton,
+        view.addSubview(tableView)
+        tableView.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            tableView.topAnchor.constraint(equalTo: view.topAnchor),
+            tableView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            tableView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            tableView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
         ])
-        buttonRow.spacing = 12
-        buttonRow.distribution = .fillEqually
-        stackView.addArrangedSubview(buttonRow)
-        stackView.addArrangedSubview(keyStatusLabel)
-        addFootnote("Stored in the Keychain under the account this app's configuration names, one per provider and region.")
-
-        addSectionHeader("Feature Toggle")
-        let toggleRow = UIStackView(arrangedSubviews: [toggleLabel, enabledSwitch])
-        toggleRow.spacing = 12
-        stackView.addArrangedSubview(toggleRow)
-        addFootnote("isAvailable is true only when the toggle is on AND a key is stored.")
-
-        addSectionHeader("Model")
-        stackView.addArrangedSubview(modelButton)
-        addFootnote("Presets come from the catalog's current models; Sophon picks the default. A stored model the app no longer offers resolves through the successor chain, then the fallback model.")
-        stackView.addArrangedSubview(fetchButton)
-        stackView.addArrangedSubview(listingLabel)
-        stackView.addArrangedSubview(listedModelsTextView)
-
-        addSectionHeader("Status")
-        stackView.addArrangedSubview(statusLabel)
     }
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
-        // A second window or a returning user sees the current selection and key state.
-        rebuildProviderMenu()
-        refreshProvider()
+        // Keys, toggles, models, and the demo selection all change on the detail page.
+        tableView.reloadData()
     }
 
-    // MARK: - Actions
+    // MARK: - Data Source
 
-    private func saveKey() {
-        let key = (keyField.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !key.isEmpty else {
-            showKeyStatus("Enter a key first.")
-            return
-        }
-        do {
-            try provider.configuration.saveAPIKey(key)
-        } catch {
-            showKeyStatus(error.localizedDescription)
-            return
-        }
-        keyField.text = nil
-        showKeyStatus("Key saved.")
-        refreshStatus()
+    func numberOfSections(in tableView: UITableView) -> Int {
+        sections.count
     }
 
-    private func deleteKey() {
-        provider.configuration.deleteAPIKey()
-        keyField.text = nil
-        showKeyStatus("Key removed.")
-        refreshStatus()
+    func tableView(_ tableView: UITableView, titleForHeaderInSection section: Int) -> String? {
+        sections[section].group.title
     }
 
-    private func promptForCustomModel() {
-        let alert = UIAlertController(title: "Custom Model", message: "Enter a \(provider.title) model ID.", preferredStyle: .alert)
-        alert.addTextField { [provider] in $0.placeholder = provider.client.currentModelID }
-        alert.addAction(UIAlertAction(title: "Cancel", style: .cancel))
-        alert.addAction(UIAlertAction(title: "Use", style: .default) { [weak self, weak alert] _ in
-            guard let self else { return }
-            let id = (alert?.textFields?.first?.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !id.isEmpty else { return }
-            provider.selectCustomModel(id)
-            rebuildModelMenu()
-            refreshStatus()
-        })
-        present(alert, animated: true)
+    func tableView(_ tableView: UITableView, titleForFooterInSection section: Int) -> String? {
+        sections[section].group.footer
     }
 
-    private func fetchModels() {
-        listTask?.cancel()
-        setBusy(true, on: fetchButton)
-        listedModelsTextView.text = "Loading…"
-        let selected = provider
-        listTask = Task { [weak self] in
-            do {
-                let models = try await selected.listModels()
-                guard let self, !Task.isCancelled else { return }
-                listedModelsTextView.text = models.isEmpty ? "No models returned." : models.map(Self.describe).joined(separator: "\n")
-                setBusy(false, on: fetchButton)
-            } catch {
-                guard let self, !Task.isCancelled else { return }
-                listedModelsTextView.text = "Error: \(error.localizedDescription)"
-                setBusy(false, on: fetchButton)
-            }
-        }
+    func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
+        sections[section].providers.count
     }
 
-    // MARK: - UI Updates
+    func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
+        let cell = tableView.dequeueReusableCell(withIdentifier: "cell", for: indexPath)
+        let provider = sections[indexPath.section].providers[indexPath.row]
+        let inUse = ExampleProviders.selected.title == provider.title
 
-    private func rebuildProviderMenu() {
-        let current = provider.title
-        let actions = ExampleProviders.all.map { descriptor in
-            UIAction(title: descriptor.title, state: descriptor.title == current ? .on : .off) { [weak self] _ in
-                ExampleProviders.selected = descriptor
-                self?.rebuildProviderMenu()
-                self?.refreshProvider()
-            }
-        }
-        providerButton.menu = UIMenu(children: actions)
-        providerButton.configuration?.title = current
-        providerButton.accessibilityValue = current
+        var config = cell.defaultContentConfiguration()
+        config.text = provider.title
+        config.secondaryText = (inUse ? "In use for the demos · " : "") + provider.statusSummary
+        config.image = UIImage(systemName: inUse ? "checkmark.circle.fill" : provider.isAvailable ? "key.fill" : "key")
+        cell.contentConfiguration = config
+        cell.accessoryType = .disclosureIndicator
+        cell.accessibilityValue = config.secondaryText
+        return cell
     }
 
-    private func refreshProvider() {
-        listTask?.cancel()
-        setBusy(false, on: fetchButton)
-        // A key typed for the previous provider must never be saved under this one.
-        keyField.text = nil
-        showKeyStatus(nil)
-        keyField.placeholder = "\(provider.title) API key"
-        toggleLabel.text = "\(provider.title) enabled"
-        enabledSwitch.accessibilityLabel = toggleLabel.text
-        enabledSwitch.isOn = provider.configuration.isEnabled
-        listedModelsTextView.text = ""
-        listingLabel.text = provider.listModelsNote
-        accessLabel.text = Self.accessDescription(provider)
-        rebuildModelMenu()
-        refreshStatus()
-    }
+    // MARK: - Delegate
 
-    private func rebuildModelMenu() {
-        var actions = provider.modelOptions().map { option in
-            UIAction(title: option.title, subtitle: option.subtitle, state: option.isSelected ? .on : .off) { [weak self] _ in
-                option.select()
-                self?.rebuildModelMenu()
-                self?.refreshStatus()
-            }
-        }
-        actions.append(UIAction(title: "Custom…", state: provider.isCustomModelSelected() ? .on : .off) { [weak self] _ in
-            self?.promptForCustomModel()
-        })
-        modelButton.menu = UIMenu(children: actions)
-        modelButton.configuration?.title = provider.currentModelName()
-        modelButton.accessibilityValue = provider.currentModelName()
-    }
-
-    private func refreshStatus() {
-        let masked = provider.configuration.maskedAPIKeyDisplay ?? "none"
-        let availability = provider.configuration.isAvailable ? "yes" : "no"
-        statusLabel.text = """
-        Key: \(masked)
-        Model ID: \(provider.client.currentModelID)
-        Available: \(availability)
-        """
-    }
-
-    private func showKeyStatus(_ text: String?) {
-        keyStatusLabel.text = text
-        keyStatusLabel.isHidden = text == nil
-    }
-
-    // MARK: - Helpers
-
-    private static func accessDescription(_ provider: ExampleProviderDescriptor) -> String {
-        let access = provider.freeAccess.note ?? "Paid from the first token."
-        return provider.keyHint.isEmpty ? access : "\(access)\nGet a key at \(provider.keyHint)"
-    }
-
-    private static func describe(_ model: LLMRemoteModel) -> String {
-        var line = model.id
-        if let name = model.displayName, name != model.id { line += "  (\(name))" }
-        switch (model.inputTokenLimit, model.outputTokenLimit) {
-        case let (input?, output?): line += "  \(input) in / \(output) out"
-        case let (input?, nil): line += "  \(input) in"
-        case let (nil, output?): line += "  \(output) out"
-        case (nil, nil): break
-        }
-        return line
+    func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
+        tableView.deselectRow(at: indexPath, animated: true)
+        let provider = sections[indexPath.section].providers[indexPath.row]
+        navigationController?.pushViewController(ProviderSettingsViewController(provider: provider), animated: true)
     }
 }

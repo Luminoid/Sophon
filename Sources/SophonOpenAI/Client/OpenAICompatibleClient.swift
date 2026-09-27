@@ -102,8 +102,8 @@ public final class OpenAICompatibleClient<Model: OpenAICompatibleModel>: LLMClie
     private func makePlan(contents: [LLMMessage], modelID: String?, responseSchema: LLMSchema?, temperature: Double) -> OpenAIRequestPlan {
         let resolvedModelID = modelID ?? modelStore.current.modelID
         let preset = Model.allStandardCases.first { $0.modelID == resolvedModelID } ?? Model.custom(resolvedModelID)
-        if contents.contains(where: { $0.role == .system && $0.parts.contains(where: \.isMedia) }) {
-            log(.warning, "\(providerDisplayName): media parts in a system message are dropped; the wire format carries system text only")
+        if contents.contains(where: { ($0.role == .system || $0.role == .assistant) && $0.parts.contains(where: \.isMedia) }) {
+            log(.warning, "\(providerDisplayName): media parts in system and assistant messages are dropped; both wire formats carry text only there")
         }
         return OpenAIRequestPlan(
             endpoint: endpoint,
@@ -152,7 +152,11 @@ public final class OpenAICompatibleClient<Model: OpenAICompatibleModel>: LLMClie
         do {
             (data, response) = try await session.data(for: request)
         } catch {
-            log(.error, "\(providerDisplayName) API request failed: \(error.localizedDescription)")
+            if LLMHTTP.isCancellation(error) {
+                log(.info, "\(providerDisplayName) API request cancelled")
+            } else {
+                log(.error, "\(providerDisplayName) API request failed: \(error.localizedDescription)")
+            }
             throw OpenAIError.requestFailed(error)
         }
 
@@ -277,7 +281,9 @@ public final class OpenAICompatibleClient<Model: OpenAICompatibleModel>: LLMClie
         try throwForStatus(httpResponse, data: data, resetsRetiredModel: false)
         do {
             let list = try JSONDecoder().decode(OpenAIModelListResponse.self, from: data)
-            return (list.data ?? []).map(\.remoteModel)
+            let models = (list.data ?? []).map(\.remoteModel)
+            log(.info, "\(providerDisplayName): listed \(models.count) models")
+            return models
         } catch {
             log(.error, "Failed to decode \(providerDisplayName) model list: \(error.localizedDescription)")
             throw OpenAIError.invalidResponse
@@ -390,7 +396,7 @@ public final class OpenAICompatibleClient<Model: OpenAICompatibleModel>: LLMClie
                 log(.error, "\(providerDisplayName) reports exhausted quota: \(message)")
                 throw OpenAIError.insufficientQuota
             }
-            log(.warning, "\(providerDisplayName) API rate limited")
+            log(.warning, "\(providerDisplayName) API rate limited: \(message)")
             throw OpenAIError.rateLimited
         default:
             log(.error, "\(providerDisplayName) API server error (HTTP \(status)): \(message)")

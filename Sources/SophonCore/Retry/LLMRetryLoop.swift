@@ -41,16 +41,23 @@ public enum LLMRetryLoop {
         var modelID = initialModelID
         var triedFallbackModel = false
         var transientRetries = 0
+        var attempts = 0
+        let started = ContinuousClock.now
 
         while true {
             try Task.checkCancellation()
+            attempts += 1
             var lastResponse: HTTPURLResponse?
             do {
                 let variant = LLMRequestVariant(useCompressedImages: compressImages, modelID: modelID)
                 let request = try await buildRequest(variant)
                 let (data, response) = try await perform(request)
                 lastResponse = response
-                return try decode(data, response)
+                let result = try decode(data, response)
+                // The one happy-path line per call; failures are logged where they are classified.
+                let retries = attempts > 1 ? " after \(attempts) attempts" : ""
+                log(.info, "\(providerName) \(label): \(modelID) succeeded in \(elapsed(since: started)) (HTTP \(response.statusCode))\(retries)")
+                return result
             } catch let error as any LLMClientError {
                 // Retired model: retry once against the configured fallback model.
                 if policy.retriesWithFallbackModelOn404, error.isModelRetired, !triedFallbackModel,
@@ -88,5 +95,12 @@ public enum LLMRetryLoop {
                 throw error
             }
         }
+    }
+
+    /// "1.23s" since `start`, for log lines.
+    private static func elapsed(since start: ContinuousClock.Instant) -> String {
+        let duration = ContinuousClock.now - start
+        let seconds = Double(duration.components.seconds) + Double(duration.components.attoseconds) / 1e18
+        return String(format: "%.2fs", seconds)
     }
 }

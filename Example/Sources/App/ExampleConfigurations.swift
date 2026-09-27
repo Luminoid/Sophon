@@ -15,10 +15,13 @@ import SophonGemini
 // MARK: - Gemini
 
 extension GeminiClientConfiguration {
-    /// Everything but the Keychain account is a package default: Sophon's
-    /// recommended default and fallback models, every current preset,
-    /// `.default` retry policy, `ai.*` UserDefaults keys, `os.Logger` logging.
-    static let example = GeminiClientConfiguration(keychainAccount: "dev.luminoid.sophon.example.geminiAPIKey")
+    /// Everything but the Keychain account and the log sink is a package
+    /// default: Sophon's recommended default and fallback models, every
+    /// current preset, `.default` retry policy, `ai.*` UserDefaults keys.
+    static let example = GeminiClientConfiguration(
+        keychainAccount: "dev.luminoid.sophon.example.geminiAPIKey",
+        logHandler: ExampleLog.sophonHandler
+    )
 }
 
 extension GeminiAPIClient {
@@ -28,7 +31,10 @@ extension GeminiAPIClient {
 // MARK: - Anthropic
 
 extension AnthropicClientConfiguration {
-    static let example = AnthropicClientConfiguration(keychainAccount: "dev.luminoid.sophon.example.anthropicAPIKey")
+    static let example = AnthropicClientConfiguration(
+        keychainAccount: "dev.luminoid.sophon.example.anthropicAPIKey",
+        logHandler: ExampleLog.sophonHandler
+    )
 }
 
 extension AnthropicAPIClient {

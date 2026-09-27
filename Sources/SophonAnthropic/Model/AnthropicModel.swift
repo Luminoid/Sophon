@@ -2,16 +2,20 @@
 //  AnthropicModel.swift
 //  SophonAnthropic
 //
-//  Anthropic (Claude) catalog. Verified against the Claude API model catalog
-//  on 2026-09-13: every preset below is current. Fable 5.x, Opus 5 / 4.8 /
-//  4.7, and Sonnet 5 reject sampling parameters; the 4.6 and 4.5 lines and
-//  Haiku 4.5 accept them. IDs are the undated aliases.
+//  Anthropic (Claude) catalog. Verified against platform.claude.com (models
+//  overview, deprecations, pricing) on 2026-09-23: every preset below is
+//  active; Opus 5, Fable 5, and the 4.x line carry a "legacy" label with no
+//  retirement date posted. Opus 5.5 (2026-09-22) is the newest; Sonnet 5.5 and
+//  Haiku 5.5 are announced but unreleased. Sampling parameters are a 400 on
+//  Claude 4.7 and later; the 4.6 and 4.5 lines and Haiku 4.5 still accept
+//  them. IDs are the undated aliases.
 //
 
 import Foundation
 import SophonCore
 
 public enum AnthropicModel: LLMModelPreset {
+    case claudeOpus55
     case claudeOpus5
     case claudeSonnet5
     case claudeHaiku45
@@ -26,7 +30,7 @@ public enum AnthropicModel: LLMModelPreset {
     case custom(String)
 
     public static let allStandardCases: [Self] = [
-        .claudeOpus5, .claudeSonnet5, .claudeHaiku45, .claudeFable51, .claudeFable5,
+        .claudeOpus55, .claudeOpus5, .claudeSonnet5, .claudeHaiku45, .claudeFable51, .claudeFable5,
         .claudeOpus48, .claudeOpus47, .claudeOpus46, .claudeSonnet46, .claudeOpus45, .claudeSonnet45,
     ]
 
@@ -36,7 +40,7 @@ public enum AnthropicModel: LLMModelPreset {
     public static let recommendedFallback: Self = .claudeHaiku45
 
     public static let freeAccess: LLMProviderFreeAccess = .trialCredit(
-        note: "One-time $5 credit for new Console accounts (phone verification required); billed per token afterwards."
+        note: "A small free credit for new Console accounts (phone verification required); afterwards usage is prepaid in the Console."
     )
 
     /// Where the user gets an API key, for settings hints.
@@ -49,6 +53,16 @@ public enum AnthropicModel: LLMModelPreset {
 
     public var info: LLMModelInfo {
         switch self {
+        case .claudeOpus55:
+            LLMModelInfo(
+                modelID: "claude-opus-5-5",
+                displayName: "Claude Opus 5.5",
+                storageKey: "claudeOpus55",
+                generation: 5.5,
+                pricing: LLMModelPricing(input: 4.00, output: 20.00),
+                supportsTemperature: false,
+                contextWindow: 1_000_000
+            )
         case .claudeOpus5:
             LLMModelInfo(
                 modelID: "claude-opus-5",

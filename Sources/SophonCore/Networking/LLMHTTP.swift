@@ -3,8 +3,9 @@
 //  SophonCore
 //
 //  HTTP helpers shared by the provider clients and their error types:
-//  Retry-After parsing and the transient-error classification the retry loop
-//  relies on.
+//  Retry-After parsing, the transient-error classification the retry loop
+//  relies on, and the cancellation check that keeps a torn-down request out
+//  of the error log.
 //
 
 import Foundation
@@ -57,5 +58,13 @@ public enum LLMHTTP {
         let nsError = error as NSError
         guard nsError.domain == NSURLErrorDomain else { return false }
         return retryableURLErrorCodes.contains(nsError.code)
+    }
+
+    /// A cancellation is the caller's doing (a cancelled task, an invalidated
+    /// session), never a transport failure: it is logged quietly and never retried.
+    public static func isCancellation(_ error: Error) -> Bool {
+        if error is CancellationError { return true }
+        let nsError = error as NSError
+        return nsError.domain == NSURLErrorDomain && nsError.code == NSURLErrorCancelled
     }
 }

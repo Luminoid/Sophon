@@ -6,9 +6,13 @@
 //  ever shipped, so stored storage keys keep resolving; per-app availability is
 //  scoped by `GeminiClientConfiguration.availableModels` via `GeminiModelStore`.
 //
-//  Metadata verified against Google's models, deprecations, and pricing pages
-//  on 2026-09-13. Re-verify there before promoting a preset to
-//  `recommendedDefault`; `GeminiModelTests` locks the free-tier rule.
+//  Metadata verified against Google's models, deprecations, pricing, and
+//  changelog pages on 2026-09-23. Re-verify there before promoting a preset to
+//  `recommendedDefault`; `GeminiModelTests` locks the free-tier rule. Since
+//  2026-09-18 the 2.5 family is served only to projects that already used it
+//  (Google calls it "limited access", not deprecated, with no shutdown date);
+//  a new key cannot call it, so the catalog carries it as deprecated with no
+//  shutdown so `current` leaves it out and stored selections walk on.
 //
 
 import Foundation
@@ -43,7 +47,8 @@ public enum GeminiModel: LLMModelPreset {
     public static let recommendedFallback: Self = .gemini35FlashLite
 
     public static let freeAccess: LLMProviderFreeAccess = .permanentTier(
-        note: "Google AI Studio keys call the Flash, Flash-Lite, and 2.5 Pro models with no billing account (rate-limited); 3.1 Pro is paid-only."
+        note: "Google AI Studio keys call the 3.x Flash and Flash-Lite models with no billing account (rate-limited); "
+            + "3.1 Pro is paid-only, and the 2.5 models answer only projects that used them before 2026-09-18."
     )
 
     /// Where the user gets an API key, for settings hints.
@@ -58,22 +63,23 @@ public enum GeminiModel: LLMModelPreset {
 
     public var info: LLMModelInfo {
         switch self {
+        // The 2.5 family: limited access since 2026-09-18 (prior users only), no shutdown date.
         case .gemini25FlashLite:
             LLMModelInfo(
                 modelID: "gemini-2.5-flash-lite", displayName: "Gemini 2.5 Flash-Lite", storageKey: "gemini25FlashLite",
-                lifecycle: .current, tier: .free, generation: 2.5, releaseDate: LLMModelInfo.day(2025, 7, 22),
+                lifecycle: .deprecated(shutdown: nil), tier: .free, generation: 2.5, releaseDate: LLMModelInfo.day(2025, 7, 22),
                 pricing: LLMModelPricing(input: 0.10, output: 0.40), contextWindow: Self.contextWindow
             )
         case .gemini25Flash:
             LLMModelInfo(
                 modelID: "gemini-2.5-flash", displayName: "Gemini 2.5 Flash", storageKey: "gemini25Flash",
-                lifecycle: .current, tier: .free, generation: 2.5, releaseDate: LLMModelInfo.day(2025, 6, 17),
+                lifecycle: .deprecated(shutdown: nil), tier: .free, generation: 2.5, releaseDate: LLMModelInfo.day(2025, 6, 17),
                 pricing: LLMModelPricing(input: 0.30, output: 2.50), contextWindow: Self.contextWindow
             )
         case .gemini25Pro:
             LLMModelInfo(
                 modelID: "gemini-2.5-pro", displayName: "Gemini 2.5 Pro", storageKey: "gemini25Pro",
-                lifecycle: .current, tier: .free, generation: 2.5, releaseDate: LLMModelInfo.day(2025, 6, 17),
+                lifecycle: .deprecated(shutdown: nil), tier: .free, generation: 2.5, releaseDate: LLMModelInfo.day(2025, 6, 17),
                 pricing: LLMModelPricing(input: 1.25, output: 10.00), contextWindow: Self.contextWindow
             )
         case .gemini3Flash:
@@ -107,10 +113,11 @@ public enum GeminiModel: LLMModelPreset {
                 lifecycle: .current, tier: .free, generation: 3.5, releaseDate: LLMModelInfo.day(2026, 5, 19),
                 pricing: LLMModelPricing(input: 1.50, output: 9.00), contextWindow: Self.contextWindow
             )
+        // 3.6 through 3.8 Flash: introductory $0.75 / $3.75 through 2026-12-31, then $1.50 / $7.50.
         case .gemini36Flash:
             LLMModelInfo(
                 modelID: "gemini-3.6-flash", displayName: "Gemini 3.6 Flash", storageKey: "gemini36Flash",
-                lifecycle: .current, tier: .free, generation: 3.6,
+                lifecycle: .current, tier: .free, generation: 3.6, releaseDate: LLMModelInfo.day(2026, 7, 21),
                 pricing: LLMModelPricing(input: 0.75, output: 3.75), contextWindow: Self.contextWindow
             )
         case .gemini37Flash:
@@ -120,7 +127,6 @@ public enum GeminiModel: LLMModelPreset {
                 pricing: LLMModelPricing(input: 0.75, output: 3.75), contextWindow: Self.contextWindow
             )
         case .gemini38Flash:
-            // Introductory pricing through 2026-12-31.
             LLMModelInfo(
                 modelID: "gemini-3.8-flash", displayName: "Gemini 3.8 Flash", storageKey: "gemini38Flash",
                 lifecycle: .current, tier: .free, generation: 3.8, releaseDate: LLMModelInfo.day(2026, 9, 2),
@@ -132,8 +138,8 @@ public enum GeminiModel: LLMModelPreset {
     }
 
     /// Google's documented replacement for a deprecated preset, or the closest
-    /// same-tier upgrade for presets an app prunes. The stable 2.5 family has no
-    /// announced shutdown date (only its previews are retired); 3 Flash Preview
+    /// same-tier upgrade for presets an app prunes. The 2.5 family answers only
+    /// projects that used it before 2026-09-18 (no shutdown date); 3 Flash Preview
     /// is deprecated with 3.6 Flash as its documented replacement; 3.1 Flash-Lite
     /// shuts down 2027-05-07 with 3.5 Flash-Lite as its documented replacement.
     /// Live GA presets deliberately carry no successor: an edge is added only

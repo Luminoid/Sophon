@@ -169,7 +169,11 @@ public final class GeminiAPIClient: LLMClient {
         do {
             (data, response) = try await session.data(for: request)
         } catch {
-            log(.error, "Gemini API request failed: \(error.localizedDescription)")
+            if LLMHTTP.isCancellation(error) {
+                log(.info, "Gemini API request cancelled")
+            } else {
+                log(.error, "Gemini API request failed: \(error.localizedDescription)")
+            }
             throw GeminiError.requestFailed(error)
         }
 
@@ -314,6 +318,7 @@ public final class GeminiAPIClient: LLMClient {
             pageToken = page.nextPageToken
             pagesFetched += 1
         } while pageToken != nil && pagesFetched < Self.maxListPages
+        log(.info, "Gemini: listed \(models.count) generation models")
         return models
     }
 
@@ -415,13 +420,13 @@ public final class GeminiAPIClient: LLMClient {
             log(.warning, "Gemini model '\(retired)' returned 404 (retired); reset selection to \(configuration.fallbackModel.modelID)")
             throw GeminiError.modelRetired(retired)
         case 413:
-            log(.warning, "Gemini API request too large")
+            log(.warning, "Gemini API request too large\(Self.apiErrorSuffix(in: data))")
             throw GeminiError.requestTooLarge
         case 429:
-            log(.warning, "Gemini API rate limited")
+            log(.warning, "Gemini API rate limited\(Self.apiErrorSuffix(in: data))")
             throw GeminiError.rateLimited
         default:
-            log(.error, "Gemini API server error (HTTP \(httpResponse.statusCode))")
+            log(.error, "Gemini API server error (HTTP \(httpResponse.statusCode))\(Self.apiErrorSuffix(in: data))")
             throw GeminiError.serverError(httpResponse.statusCode)
         }
 
@@ -452,6 +457,11 @@ public final class GeminiAPIClient: LLMClient {
     /// The `error.message` of an error body, if the body is one.
     private nonisolated static func apiErrorMessage(in data: Data) -> String? {
         (try? JSONDecoder().decode(GeminiResponse.self, from: data))?.error?.message
+    }
+
+    /// ": <message>" for a log line when the body explains the status, else nothing.
+    private nonisolated static func apiErrorSuffix(in data: Data) -> String {
+        apiErrorMessage(in: data).map { ": \($0)" } ?? ""
     }
 
     // MARK: - Logging

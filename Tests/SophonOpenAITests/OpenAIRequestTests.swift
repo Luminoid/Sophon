@@ -4,7 +4,8 @@
 //
 //  Request building for both wire formats and both structured-output modes:
 //  headers (key never in the URL), body shape, media-before-text ordering,
-//  temperature gating by model, system-message hoisting, and attribution
+//  temperature gating by model, system-message hoisting, text-only system and
+//  assistant turns (`output_text` on the Responses API), and attribution
 //  headers.
 //
 
@@ -93,6 +94,25 @@ struct OpenAIRequestTests {
     }
 
     @Test
+    func `Chat Completions drops media from system and assistant turns and skips what is left empty`() throws {
+        let image = LLMPart.inlineData(mimeType: "image/png", data: "QUJD")
+        let contents = [
+            LLMMessage(parts: [image, .text("be brief")], role: .system),
+            LLMMessage(parts: [image, .text("what is this?")], role: .user),
+            LLMMessage(parts: [.text("a plant"), image], role: .assistant),
+            LLMMessage(parts: [image], role: .assistant),
+            LLMMessage(parts: [.text("and this?")], role: .user),
+        ]
+        let request = try makeGroq().buildMultiTurnRequest(contents: contents, apiKey: "k")
+        let messages = try #require(body(request)["messages"] as? [[String: Any]])
+
+        #expect(messages.map { $0["role"] as? String } == ["system", "user", "assistant", "user"])
+        #expect(messages[0]["content"] as? String == "be brief")
+        #expect((messages[1]["content"] as? [[String: Any]])?.count == 2, "the user turn keeps its image")
+        #expect(messages[2]["content"] as? String == "a plant")
+    }
+
+    @Test
     func `json_object mode spells the schema out in the prompt`() throws {
         let request = try makeDeepSeek().buildRequest(promptText: "Extract", apiKey: "k", responseSchema: schema)
         let json = try body(request)
@@ -117,7 +137,7 @@ struct OpenAIRequestTests {
 
         #expect(request.url?.absoluteString == "https://api.openai.com/v1/responses")
         let json = try body(request)
-        #expect(json["model"] as? String == "gpt-5.6-luna")
+        #expect(json["model"] as? String == "gpt-6-luna")
         #expect(json["instructions"] as? String == "be brief")
         #expect(json["max_output_tokens"] as? Int == 16000)
         #expect(json["temperature"] == nil, "reasoning models reject sampling parameters")
@@ -131,6 +151,25 @@ struct OpenAIRequestTests {
         #expect(format["type"] as? String == "json_schema")
         #expect(format["strict"] as? Bool == true)
         #expect((format["schema"] as? [String: Any])?["type"] as? String == "object")
+    }
+
+    @Test
+    func `Responses body sends a prior assistant turn as output_text without media`() throws {
+        let contents = [
+            LLMMessage(parts: [.text("How many r's are in strawberry?")], role: .user),
+            LLMMessage(parts: [.text("3"), .inlineData(mimeType: "image/png", data: "QUJD")], role: .assistant),
+            LLMMessage(parts: [.text("And in raspberry?")], role: .user),
+        ]
+        let request = try makeOpenAI().buildMultiTurnRequest(contents: contents, apiKey: "k")
+        let input = try #require(body(request)["input"] as? [[String: Any]])
+
+        #expect(input.map { $0["role"] as? String } == ["user", "assistant", "user"])
+        let assistant = try #require(input[1]["content"] as? [[String: Any]])
+        #expect(assistant.count == 1, "the Responses API has no media part for an assistant turn")
+        #expect(assistant.first?["type"] as? String == "output_text")
+        #expect(assistant.first?["text"] as? String == "3")
+        let user = try #require(input[2]["content"] as? [[String: Any]])
+        #expect(user.first?["type"] as? String == "input_text")
     }
 
     @Test

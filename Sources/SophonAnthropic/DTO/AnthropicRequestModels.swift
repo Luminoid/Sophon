@@ -46,7 +46,9 @@ struct AnthropicRequest: Encodable {
     }
 
     /// Maps neutral messages onto the wire: system parts become `system`, the
-    /// rest alternate `user` / `assistant` with typed content blocks.
+    /// rest alternate `user` / `assistant` with typed content blocks. Images
+    /// and documents belong to user turns only, so an assistant turn keeps its
+    /// text and a turn left with no parts is skipped.
     static func make(
         modelID: String,
         messages: [LLMMessage],
@@ -56,8 +58,11 @@ struct AnthropicRequest: Encodable {
         effort: AnthropicEffort?
     ) -> Self {
         let system = messages.filter { $0.role == .system }.flatMap(\.parts).compactMap(\.text).joined(separator: "\n\n")
-        let turns = messages.filter { $0.role != .system && !$0.parts.isEmpty }.map { message in
-            AnthropicMessage(role: message.role == .assistant ? "assistant" : "user", content: message.parts.map(AnthropicContentBlock.init))
+        let turns = messages.filter { $0.role != .system }.compactMap { message -> AnthropicMessage? in
+            let fromAssistant = message.role == .assistant
+            let parts = fromAssistant ? message.parts.filter { !$0.isMedia } : message.parts
+            guard !parts.isEmpty else { return nil }
+            return AnthropicMessage(role: fromAssistant ? "assistant" : "user", content: parts.map(AnthropicContentBlock.init))
         }
         let outputConfig: AnthropicOutputConfig? = (schema != nil || effort != nil)
             ? AnthropicOutputConfig(format: schema?.encoded(as: .jsonSchema), effort: effort?.rawValue)

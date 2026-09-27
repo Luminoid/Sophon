@@ -5,9 +5,11 @@
 //  Maps provider-neutral messages onto the two wire formats, including the
 //  structured-output mode: strict `json_schema`, or `json_object` with the
 //  schema spelled out in the prompt for providers that lack schema enforcement.
-//  Messages with no parts are skipped (an empty `content` is a 400 on several
-//  providers); media in system messages is dropped, since both wire formats
-//  carry system text only.
+//  System and assistant turns carry text only on both wires (system text is
+//  hoisted; a prior assistant turn is the model's own output, which the
+//  Responses API takes as `output_text`), so their media parts are dropped, and
+//  a message left with no parts is skipped (an empty `content` is a 400 on
+//  several providers).
 //
 
 import Foundation
@@ -17,12 +19,22 @@ enum OpenAIRequestBodies {
     static let jsonObjectInstruction = "Respond only with a JSON object that matches this JSON schema:"
 
     static func body(for plan: OpenAIRequestPlan) throws -> OpenAIRequestBody {
-        let messages = try messagesForStructuredMode(plan).filter { !$0.parts.isEmpty }
+        let messages = try messagesForStructuredMode(plan)
+            .map { LLMMessage(parts: wireParts(of: $0), role: $0.role) }
+            .filter { !$0.parts.isEmpty }
         switch plan.endpoint.wireFormat {
         case .chatCompletions:
             return .chat(chatRequest(plan, messages: messages))
         case .responses:
             return .responses(responsesRequest(plan, messages: messages))
+        }
+    }
+
+    /// Only a user turn carries media on either wire.
+    private static func wireParts(of message: LLMMessage) -> [LLMPart] {
+        switch message.role {
+        case .user, nil: message.parts
+        case .system, .assistant: message.parts.filter { !$0.isMedia }
         }
     }
 
@@ -108,7 +120,11 @@ enum OpenAIRequestBodies {
         return OpenAIResponsesRequest(
             model: plan.modelID,
             input: turns.map { message in
-                OpenAIResponsesInputMessage(role: message.role == .assistant ? "assistant" : "user", content: message.parts.map(responsesPart))
+                let fromAssistant = message.role == .assistant
+                return OpenAIResponsesInputMessage(
+                    role: fromAssistant ? "assistant" : "user",
+                    content: message.parts.map { responsesPart($0, fromAssistant: fromAssistant) }
+                )
             },
             instructions: instructions.isEmpty ? nil : instructions,
             temperature: plan.temperature,
@@ -117,8 +133,12 @@ enum OpenAIRequestBodies {
         )
     }
 
-    private static func responsesPart(_ part: LLMPart) -> OpenAIResponsesContentPart {
+    /// An assistant turn's text is the model's earlier output (`output_text`);
+    /// everything the user sends is an input part.
+    private static func responsesPart(_ part: LLMPart, fromAssistant: Bool) -> OpenAIResponsesContentPart {
         switch part {
+        case let .text(text) where fromAssistant:
+            .outputText(text)
         case let .text(text):
             .inputText(text)
         case let .inlineData(mimeType, data):

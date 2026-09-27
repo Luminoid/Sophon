@@ -22,11 +22,11 @@ private struct ExampleSection {
 }
 
 private let exampleSections: [ExampleSection] = [
-    // Provider + key + model selection first: the generation demos need a stored API key.
+    // Keys first: the generation demos need a stored API key.
     ExampleSection(title: "Setup", items: [
         ExampleItem(
             title: "Settings",
-            subtitle: "Provider, API key, feature toggle, model selection",
+            subtitle: "Providers, API keys, feature toggles, models",
             iconName: "gearshape",
             makeViewController: { SettingsViewController() }
         ),

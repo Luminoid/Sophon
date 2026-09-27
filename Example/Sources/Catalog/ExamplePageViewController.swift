@@ -69,6 +69,12 @@ class ExamplePageViewController: UIViewController {
         ])
     }
 
+    override func viewWillDisappear(_ animated: Bool) {
+        super.viewWillDisappear(animated)
+        // Drop the keyboard before a push or pop; left up, UIKit snapshots it for the transition.
+        view.endEditing(true)
+    }
+
     // MARK: - Section Helpers
 
     func addSectionHeader(_ text: String) {
@@ -108,6 +114,39 @@ class ExamplePageViewController: UIViewController {
         config.cornerStyle = .medium
         config.buttonSize = .large
         return UIButton(configuration: config, primaryAction: UIAction { _ in action() })
+    }
+
+    /// A compact icon-and-title button for a row shared with a label; it hugs
+    /// its content so the label takes the rest of the row.
+    func makeInlineButton(_ title: String, systemImage: String, action: @escaping () -> Void) -> UIButton {
+        var config = UIButton.Configuration.gray()
+        config.title = title
+        config.image = UIImage(systemName: systemImage)
+        config.imagePadding = 4
+        config.cornerStyle = .medium
+        config.buttonSize = .medium
+        config.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(textStyle: .footnote)
+        let button = UIButton(configuration: config, primaryAction: UIAction { _ in action() })
+        button.setContentHuggingPriority(.required, for: .horizontal)
+        button.setContentCompressionResistancePriority(.required, for: .horizontal)
+        return button
+    }
+
+    /// A pull-down: the menu is the primary action, a chevron marks it, and
+    /// VoiceOver gets a label and hint (callers keep the value current).
+    func makeMenuButton(accessibilityLabel: String, hint: String) -> UIButton {
+        var config = UIButton.Configuration.gray()
+        config.cornerStyle = .medium
+        config.buttonSize = .large
+        config.image = UIImage(systemName: "chevron.up.chevron.down")
+        config.imagePlacement = .trailing
+        config.imagePadding = 8
+        config.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(textStyle: .footnote)
+        let button = UIButton(configuration: config)
+        button.showsMenuAsPrimaryAction = true
+        button.accessibilityLabel = accessibilityLabel
+        button.accessibilityHint = hint
+        return button
     }
 
     func makeInputTextView(text: String) -> UITextView {

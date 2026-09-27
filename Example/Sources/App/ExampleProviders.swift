@@ -16,6 +16,8 @@ enum ExampleProviders {
     // MARK: - Constants
 
     private static let selectionKey = "example.selectedProvider"
+    /// Every client logs through the app's logger (see ExampleLog).
+    private static let logHandler = ExampleLog.sophonHandler
 
     // MARK: - Registry
 
@@ -70,6 +72,7 @@ enum ExampleProviders {
         }
         set {
             UserDefaults.standard.set(newValue.title, forKey: selectionKey)
+            ExampleLog.info("Demos: using \(newValue.title) (\(newValue.client.currentModelID))")
         }
     }
 
@@ -81,42 +84,55 @@ enum ExampleProviders {
     }
 
     private static func openAIClient() -> OpenAIAPIClient {
-        OpenAIAPIClient(configuration: OpenAIClientConfiguration(keychainAccount: account("openAI")))
+        OpenAIAPIClient(configuration: OpenAIClientConfiguration(keychainAccount: account("openAI"), logHandler: logHandler))
     }
 
     private static func groqClient() -> GroqAPIClient {
-        GroqAPIClient(configuration: GroqClientConfiguration(keychainAccount: account("groq")))
+        GroqAPIClient(configuration: GroqClientConfiguration(keychainAccount: account("groq"), logHandler: logHandler))
     }
 
     private static func mistralClient() -> MistralAPIClient {
-        MistralAPIClient(configuration: MistralClientConfiguration(keychainAccount: account("mistral")))
+        MistralAPIClient(configuration: MistralClientConfiguration(keychainAccount: account("mistral"), logHandler: logHandler))
     }
 
     private static func openRouterClient() -> OpenRouterAPIClient {
         OpenRouterAPIClient(configuration: OpenRouterClientConfiguration(
             keychainAccount: account("openRouter"),
             appName: "Sophon Example",
-            appURL: URL(string: "https://github.com/Luminoid/Sophon")
+            appURL: URL(string: "https://github.com/Luminoid/Sophon"),
+            logHandler: logHandler
         ))
     }
 
     private static func deepSeekClient() -> DeepSeekAPIClient {
-        DeepSeekAPIClient(configuration: DeepSeekClientConfiguration(keychainAccount: account("deepSeek")))
+        DeepSeekAPIClient(configuration: DeepSeekClientConfiguration(keychainAccount: account("deepSeek"), logHandler: logHandler))
     }
 
     private static func qwenClient(region: OpenAIEndpointRegion) -> QwenAPIClient {
-        QwenAPIClient(configuration: QwenClientConfiguration(keychainAccount: account("qwen.\(region.rawValue)"), endpoint: QwenModel.endpoint(region: region)))
+        QwenAPIClient(configuration: QwenClientConfiguration(
+            keychainAccount: account("qwen.\(region.rawValue)"),
+            endpoint: QwenModel.endpoint(region: region),
+            logHandler: logHandler
+        ))
     }
 
     private static func glmClient(region: OpenAIEndpointRegion) -> GLMAPIClient {
-        GLMAPIClient(configuration: GLMClientConfiguration(keychainAccount: account("glm.\(region.rawValue)"), endpoint: GLMModel.endpoint(region: region)))
+        GLMAPIClient(configuration: GLMClientConfiguration(
+            keychainAccount: account("glm.\(region.rawValue)"),
+            endpoint: GLMModel.endpoint(region: region),
+            logHandler: logHandler
+        ))
     }
 
     private static func kimiClient(region: OpenAIEndpointRegion) -> KimiAPIClient {
-        KimiAPIClient(configuration: KimiClientConfiguration(keychainAccount: account("kimi.\(region.rawValue)"), endpoint: KimiModel.endpoint(region: region)))
+        KimiAPIClient(configuration: KimiClientConfiguration(
+            keychainAccount: account("kimi.\(region.rawValue)"),
+            endpoint: KimiModel.endpoint(region: region),
+            logHandler: logHandler
+        ))
     }
 
     private static func doubaoClient() -> DoubaoAPIClient {
-        DoubaoAPIClient(configuration: DoubaoClientConfiguration(keychainAccount: account("doubao")))
+        DoubaoAPIClient(configuration: DoubaoClientConfiguration(keychainAccount: account("doubao"), logHandler: logHandler))
     }
 }

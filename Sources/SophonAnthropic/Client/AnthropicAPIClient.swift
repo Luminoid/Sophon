@@ -97,8 +97,8 @@ public final class AnthropicAPIClient: LLMClient {
     private func makeBody(contents: [LLMMessage], modelID: String?, responseSchema: LLMSchema?, temperature: Double) -> AnthropicRequest {
         let resolvedModelID = modelID ?? modelStore.current.modelID
         let preset = AnthropicModel.allStandardCases.first { $0.modelID == resolvedModelID } ?? .custom(resolvedModelID)
-        if contents.contains(where: { $0.role == .system && $0.parts.contains(where: \.isMedia) }) {
-            log(.warning, "Claude: media parts in a system message are dropped; `system` carries text only")
+        if contents.contains(where: { ($0.role == .system || $0.role == .assistant) && $0.parts.contains(where: \.isMedia) }) {
+            log(.warning, "Claude: media parts in system and assistant messages are dropped; images and documents go in user turns only")
         }
         return AnthropicRequest.make(
             modelID: resolvedModelID,
@@ -154,7 +154,11 @@ public final class AnthropicAPIClient: LLMClient {
         do {
             (data, response) = try await session.data(for: request)
         } catch {
-            log(.error, "Claude API request failed: \(error.localizedDescription)")
+            if LLMHTTP.isCancellation(error) {
+                log(.info, "Claude API request cancelled")
+            } else {
+                log(.error, "Claude API request failed: \(error.localizedDescription)")
+            }
             throw AnthropicError.requestFailed(error)
         }
 
@@ -293,6 +297,7 @@ public final class AnthropicAPIClient: LLMClient {
             afterID = page.hasMore == true ? page.lastID : nil
             pagesFetched += 1
         } while afterID != nil && pagesFetched < Self.maxListPages
+        log(.info, "Claude: listed \(models.count) models")
         return models
     }
 
@@ -391,7 +396,7 @@ public final class AnthropicAPIClient: LLMClient {
             log(.warning, "Claude API request too large: \(message)")
             throw AnthropicError.requestTooLarge
         case 429:
-            log(.warning, "Claude API rate limited")
+            log(.warning, "Claude API rate limited: \(message)")
             throw AnthropicError.rateLimited
         case 529:
             log(.warning, "Claude API overloaded")

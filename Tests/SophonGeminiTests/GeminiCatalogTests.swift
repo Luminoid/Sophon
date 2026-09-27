@@ -36,7 +36,7 @@ struct GeminiCatalogTests {
         let current = GeminiModel.current
         #expect(!current.contains(.gemini3Flash))
         #expect(!current.contains(.gemini31FlashLite))
-        #expect(current.contains(.gemini25Flash))
+        #expect(!current.contains(.gemini25Flash), "the 2.5 family answers only projects that used it before 2026-09-18")
         #expect(current.contains(.gemini31Pro))
         #expect(current.contains(.gemini38Flash))
     }
@@ -52,6 +52,8 @@ struct GeminiCatalogTests {
     func `Deprecated presets carry their documented shutdown dates`() {
         #expect(GeminiModel.gemini31FlashLite.info.lifecycle == .deprecated(shutdown: LLMModelInfo.day(2027, 5, 7)))
         #expect(GeminiModel.gemini3Flash.info.lifecycle == .deprecated(shutdown: nil))
+        #expect(GeminiModel.gemini25Pro.info.lifecycle == .deprecated(shutdown: nil))
+        #expect(GeminiModel.gemini36Flash.info.releaseDate == LLMModelInfo.day(2026, 7, 21))
         #expect(GeminiModel.gemini38Flash.info.lifecycle == .current)
     }
 

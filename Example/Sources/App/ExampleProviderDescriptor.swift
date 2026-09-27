@@ -66,6 +66,43 @@ struct ExampleModelOption {
     }
 }
 
+// MARK: - Access Group
+
+/// How a provider can be used without paying, for a provider list grouped by it.
+enum ExampleAccessGroup: CaseIterable {
+    case freeTier
+    case newUserQuota
+    case trialCredit
+    case paid
+
+    init(_ access: LLMProviderFreeAccess) {
+        switch access {
+        case .permanentTier: self = .freeTier
+        case .newUserQuota: self = .newUserQuota
+        case .trialCredit: self = .trialCredit
+        case .none: self = .paid
+        }
+    }
+
+    var title: String {
+        switch self {
+        case .freeTier: "Free tier"
+        case .newUserQuota: "Free quota for new accounts"
+        case .trialCredit: "Trial credit"
+        case .paid: "Paid"
+        }
+    }
+
+    var footer: String {
+        switch self {
+        case .freeTier: "Some models stay callable without billing. Each row's page says which."
+        case .newUserQuota: "A one-time token allowance per model for new accounts."
+        case .trialCredit: "A one-time signup credit, spent at list price."
+        case .paid: "Paid from the first token."
+        }
+    }
+}
+
 // MARK: - Provider Descriptor
 
 @MainActor
@@ -85,6 +122,22 @@ struct ExampleProviderDescriptor {
     let selectCustomModel: (String) -> Void
     let currentModelName: () -> String
     let isCustomModelSelected: () -> Bool
+
+    var accessGroup: ExampleAccessGroup { ExampleAccessGroup(freeAccess) }
+
+    /// Toggle on and a key stored: the demo pages can call it.
+    var isAvailable: Bool { configuration.isAvailable }
+
+    /// One line for a provider row: key state, the toggle when it is off, and the model in use.
+    var statusSummary: String {
+        let key = switch configuration.apiKeyStatus() {
+        case .stored: "Key stored"
+        case .missing: "No key"
+        case .inaccessible: "Key unreadable"
+        }
+        let toggle = configuration.isEnabled ? "" : " · switched off"
+        return "\(key)\(toggle) · \(currentModelName())"
+    }
 
     /// - Parameters:
     ///   - keyHintURL: Overrides the catalog's `keyHintURL`; a region-specific endpoint may publish its own.

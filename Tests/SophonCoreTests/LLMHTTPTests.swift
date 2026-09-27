@@ -3,8 +3,8 @@
 //  SophonCoreTests
 //
 //  Retry-After parsing in both header forms, retry-policy input sanitizing,
-//  the shared error copy resolving from SophonCore's own bundle, and catalog
-//  date construction.
+//  cancellation told apart from transport failures, the shared error copy
+//  resolving from SophonCore's own bundle, and catalog date construction.
 //
 
 import Foundation
@@ -56,6 +56,15 @@ struct LLMHTTPTests {
         let infinite = LLMRetryPolicy(baseDelay: .infinity, maxDelay: .infinity)
         #expect(infinite.baseDelay == 0.8)
         #expect(infinite.maxDelay == 6.0)
+    }
+
+    @Test
+    func `A cancelled request is told apart from a transport failure`() {
+        #expect(LLMHTTP.isCancellation(CancellationError()))
+        #expect(LLMHTTP.isCancellation(URLError(.cancelled)))
+        #expect(!LLMHTTP.isCancellation(URLError(.timedOut)))
+        #expect(!LLMHTTP.isCancellation(URLError(.notConnectedToInternet)))
+        #expect(!LLMHTTP.isRetryableURLError(URLError(.cancelled)), "a cancellation is never retried")
     }
 
     @Test

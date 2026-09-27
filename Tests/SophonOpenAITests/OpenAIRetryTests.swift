@@ -46,7 +46,7 @@ struct OpenAIRetryTests {
     @Test
     func `Unknown model retries on the fallback and persists the reset`() async throws {
         let defaults = LLMTestSupport.makeDefaults()
-        defaults.set("llama3370BVersatile", forKey: "ai.groqModel")
+        defaults.set("gptOSS120B", forKey: "ai.groqModel")
         LLMMockURLProtocol.reset(host: Self.groqHost)
         LLMMockURLProtocol.setStubs([
             .init(statusCode: 404, json: #"{"error":{"message":"The model does not exist","code":"model_not_found"}}"#),
@@ -61,14 +61,14 @@ struct OpenAIRetryTests {
         }
 
         #expect(result == "hello")
-        #expect(seen == ["llama-3.3-70b-versatile", GroqModel.recommendedFallback.modelID])
+        #expect(seen == ["openai/gpt-oss-120b", GroqModel.recommendedFallback.modelID])
         #expect(defaults.string(forKey: "ai.groqModel") == GroqModel.recommendedFallback.storageKey)
     }
 
     @Test
     func `A plain 404 fails without touching the selection`() async throws {
         let defaults = LLMTestSupport.makeDefaults()
-        defaults.set("llama3370BVersatile", forKey: "ai.groqModel")
+        defaults.set("gptOSS120B", forKey: "ai.groqModel")
         LLMMockURLProtocol.reset(host: Self.groqHost)
         LLMMockURLProtocol.setStubs([.init(statusCode: 404, json: "{}")], for: Self.groqHost)
         let client = makeGroq(defaults: defaults)
@@ -87,7 +87,7 @@ struct OpenAIRetryTests {
             return
         }
         #expect(LLMMockURLProtocol.requestCount(for: Self.groqHost) == 1)
-        #expect(defaults.string(forKey: "ai.groqModel") == "llama3370BVersatile")
+        #expect(defaults.string(forKey: "ai.groqModel") == "gptOSS120B")
     }
 
     @Test

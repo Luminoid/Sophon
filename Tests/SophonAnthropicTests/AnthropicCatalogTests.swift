@@ -27,18 +27,20 @@ struct AnthropicCatalogTests {
         #expect(AnthropicModel.claudeSonnet5.modelID == "claude-sonnet-5")
         #expect(AnthropicModel.claudeHaiku45.modelID == "claude-haiku-4-5")
         #expect(AnthropicModel.claudeFable51.modelID == "claude-fable-5-1")
+        #expect(AnthropicModel.claudeOpus55.modelID == "claude-opus-5-5")
+        #expect(AnthropicModel.claudeOpus55.info.pricing?.inputPerMillion == 4.00)
         #expect(AnthropicModel.from(storageKey: "claudeOpus5") == .claudeOpus5)
     }
 
     @Test
     func `Sampling parameters are flagged per model line`() {
-        for preset in [AnthropicModel.claudeOpus5, .claudeSonnet5, .claudeFable51, .claudeFable5, .claudeOpus48, .claudeOpus47] {
+        for preset in [AnthropicModel.claudeOpus55, .claudeOpus5, .claudeSonnet5, .claudeFable51, .claudeFable5, .claudeOpus48, .claudeOpus47] {
             #expect(!preset.info.supportsTemperature, "\(preset.modelID) rejects sampling parameters")
         }
         for preset in [AnthropicModel.claudeHaiku45, .claudeOpus46, .claudeSonnet46, .claudeOpus45, .claudeSonnet45] {
             #expect(preset.info.supportsTemperature, "\(preset.modelID) accepts sampling parameters")
         }
-        #expect(AnthropicModel.current(minimumGeneration: 5) == [.claudeOpus5, .claudeSonnet5, .claudeFable51, .claudeFable5])
+        #expect(AnthropicModel.current(minimumGeneration: 5) == [.claudeOpus55, .claudeOpus5, .claudeSonnet5, .claudeFable51, .claudeFable5])
     }
 
     @Test

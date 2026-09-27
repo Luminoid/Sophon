@@ -141,25 +141,25 @@ struct OpenAIResponseTests {
     @Test
     func `Only a body naming the model counts as a retired model`() {
         let defaults = LLMTestSupport.makeDefaults()
-        defaults.set("llama3370BVersatile", forKey: "ai.groqModel")
+        defaults.set("gptOSS120B", forKey: "ai.groqModel")
         let client = makeGroq(defaults: defaults)
 
-        let unknownModel = Data(#"{"error":{"message":"The model `llama-3.3-70b-versatile` does not exist or you do not have access to it.","type":"invalid_request_error","code":"model_not_found"}}"#
+        let unknownModel = Data(#"{"error":{"message":"The model `openai/gpt-oss-120b` does not exist or you do not have access to it.","type":"invalid_request_error","code":"model_not_found"}}"#
             .utf8)
-        guard case .modelRetired("llama-3.3-70b-versatile")? = caught({ _ = try client.extractPlainTextResponse(data: unknownModel, httpResponse: LLMTestSupport.makeHTTPResponse(status: 404)) })
+        guard case .modelRetired("openai/gpt-oss-120b")? = caught({ _ = try client.extractPlainTextResponse(data: unknownModel, httpResponse: LLMTestSupport.makeHTTPResponse(status: 404)) })
         else {
             Issue.record("Expected modelRetired")
             return
         }
         #expect(defaults.string(forKey: "ai.groqModel") == GroqModel.recommendedFallback.storageKey)
 
-        defaults.set("llama3370BVersatile", forKey: "ai.groqModel")
+        defaults.set("gptOSS120B", forKey: "ai.groqModel")
         let wrongPath = Data(#"{"error":{"message":"Not found","type":"invalid_request_error","code":null}}"#.utf8)
         guard case .serverError(404)? = caught({ _ = try client.extractPlainTextResponse(data: wrongPath, httpResponse: LLMTestSupport.makeHTTPResponse(status: 404)) }) else {
             Issue.record("Expected serverError(404) for a plain 404")
             return
         }
-        #expect(defaults.string(forKey: "ai.groqModel") == "llama3370BVersatile", "a plain 404 must not reset the selection")
+        #expect(defaults.string(forKey: "ai.groqModel") == "gptOSS120B", "a plain 404 must not reset the selection")
 
         let deepSeekStyle = Data(#"{"error":{"message":"Model Not Exist","type":"invalid_request_error","param":null,"code":"invalid_request_error"}}"#.utf8)
         guard case .modelRetired? = caught({ _ = try client.extractPlainTextResponse(data: deepSeekStyle, httpResponse: LLMTestSupport.makeHTTPResponse(status: 400)) }) else {

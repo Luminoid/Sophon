@@ -3,9 +3,11 @@
 //  SophonOpenAI
 //
 //  OpenAI catalog and endpoint. Verified against developers.openai.com
-//  (models, pricing, deprecations) on 2026-09-13: GPT-6 Astra and the GPT-5.6
-//  Sol / Terra / Luna line are current; the GPT-5 line shuts down 2026-12-11.
-//  Reasoning models (GPT-5 and later) reject sampling parameters.
+//  (models, pricing, deprecations, changelog) on 2026-09-23: GPT-6 Astra, Sol,
+//  and Luna (Sol and Luna released 2026-09-22) and the GPT-5.6 line are
+//  current; the GPT-5 line shuts down 2026-12-11 and gpt-4.1-nano on
+//  2026-10-23. Reasoning models (GPT-5 and later) reject sampling parameters.
+//  Prompts above 272K tokens on the 1M-window models bill at a surcharge.
 //
 
 import Foundation
@@ -13,6 +15,8 @@ import SophonCore
 
 public enum OpenAIModel: OpenAICompatibleModel {
     case gpt6Astra
+    case gpt6Sol
+    case gpt6Luna
     case gpt56Sol
     case gpt56Terra
     case gpt56Luna
@@ -31,19 +35,20 @@ public enum OpenAIModel: OpenAICompatibleModel {
     case custom(String)
 
     public static let allStandardCases: [Self] = [
-        .gpt6Astra, .gpt56Sol, .gpt56Terra, .gpt56Luna,
+        .gpt6Astra, .gpt6Sol, .gpt6Luna, .gpt56Sol, .gpt56Terra, .gpt56Luna,
         .gpt55, .gpt54, .gpt54Mini, .gpt54Nano,
         .gpt5, .gpt5Mini, .gpt5Nano,
         .gpt41, .gpt41Mini, .gpt41Nano, .gpt4o, .gpt4oMini,
     ]
 
     /// Cheapest current multimodal model of the flagship line.
-    public static let recommendedDefault: Self = .gpt56Luna
-    /// Current, cheap, and from a different line than the default.
-    public static let recommendedFallback: Self = .gpt54Mini
+    public static let recommendedDefault: Self = .gpt6Luna
+    /// The previous generation's Luna: same shape and window, so a GPT-6 rollback lands somewhere familiar.
+    public static let recommendedFallback: Self = .gpt56Luna
 
     public static let freeAccess: LLMProviderFreeAccess = .trialCredit(
-        note: "One-time $15 trial credit for new accounts (30 days); complimentary daily tokens (up to 1M/10M per day on eligible models) for organizations that opt into data sharing."
+        note: "A rate-limited free trial tier for new accounts (no published dollar amount); "
+            + "complimentary daily tokens for organizations that opt into data sharing, documented for GPT-5 and older models."
     )
 
     public static let defaultEndpoint = OpenAIEndpoint(
@@ -58,6 +63,7 @@ public enum OpenAIModel: OpenAICompatibleModel {
     )
 
     private static let shutdownGPT5 = LLMModelInfo.day(2026, 12, 11)
+    private static let shutdownGPT41Nano = LLMModelInfo.day(2026, 10, 23)
 
     public var customModelID: String? {
         if case let .custom(id) = self { return id }
@@ -70,6 +76,18 @@ public enum OpenAIModel: OpenAICompatibleModel {
             LLMModelInfo(
                 modelID: "gpt-6-astra", displayName: "GPT-6 Astra", storageKey: "gpt6Astra",
                 generation: 6.0, releaseDate: LLMModelInfo.day(2026, 9, 3), pricing: LLMModelPricing(input: 10.00, output: 50.00),
+                supportsTemperature: false, contextWindow: 1_050_000
+            )
+        case .gpt6Sol:
+            LLMModelInfo(
+                modelID: "gpt-6-sol", displayName: "GPT-6 Sol", storageKey: "gpt6Sol",
+                generation: 6.0, releaseDate: LLMModelInfo.day(2026, 9, 22), pricing: LLMModelPricing(input: 2.00, output: 10.00),
+                supportsTemperature: false, contextWindow: 1_050_000
+            )
+        case .gpt6Luna:
+            LLMModelInfo(
+                modelID: "gpt-6-luna", displayName: "GPT-6 Luna", storageKey: "gpt6Luna",
+                generation: 6.0, releaseDate: LLMModelInfo.day(2026, 9, 22), pricing: LLMModelPricing(input: 0.10, output: 0.50),
                 supportsTemperature: false, contextWindow: 1_050_000
             )
         case .gpt56Sol:
@@ -94,13 +112,13 @@ public enum OpenAIModel: OpenAICompatibleModel {
             LLMModelInfo(
                 modelID: "gpt-5.5", displayName: "GPT-5.5", storageKey: "gpt55",
                 generation: 5.5, pricing: LLMModelPricing(input: 5.00, output: 30.00),
-                supportsTemperature: false, contextWindow: 400_000
+                supportsTemperature: false, contextWindow: 1_050_000
             )
         case .gpt54:
             LLMModelInfo(
                 modelID: "gpt-5.4", displayName: "GPT-5.4", storageKey: "gpt54",
                 generation: 5.4, pricing: LLMModelPricing(input: 2.50, output: 15.00),
-                supportsTemperature: false, contextWindow: 400_000
+                supportsTemperature: false, contextWindow: 1_050_000
             )
         case .gpt54Mini:
             LLMModelInfo(
@@ -145,7 +163,7 @@ public enum OpenAIModel: OpenAICompatibleModel {
         case .gpt41Nano:
             LLMModelInfo(
                 modelID: "gpt-4.1-nano", displayName: "GPT-4.1 nano", storageKey: "gpt41Nano",
-                generation: 4.1, pricing: LLMModelPricing(input: 0.10, output: 0.40), contextWindow: 1_047_576
+                lifecycle: .deprecated(shutdown: Self.shutdownGPT41Nano), generation: 4.1, pricing: LLMModelPricing(input: 0.10, output: 0.40), contextWindow: 1_047_576
             )
         case .gpt4o:
             LLMModelInfo(
@@ -162,12 +180,13 @@ public enum OpenAIModel: OpenAICompatibleModel {
         }
     }
 
-    /// OpenAI's documented replacements for the GPT-5 line (shutdown 2026-12-11).
+    /// OpenAI's documented replacements for the GPT-5 line (shutdown 2026-12-11)
+    /// and gpt-4.1-nano (shutdown 2026-10-23).
     public var successor: Self? {
         switch self {
         case .gpt5: .gpt56Sol
         case .gpt5Mini: .gpt56Terra
-        case .gpt5Nano: .gpt56Luna
+        case .gpt5Nano, .gpt41Nano: .gpt56Luna
         default: nil
         }
     }

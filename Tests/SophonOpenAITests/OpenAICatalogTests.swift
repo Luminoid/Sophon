@@ -53,15 +53,50 @@ struct OpenAICatalogTests {
 
     @Test
     func `OpenAI presets carry lifecycle, successors, and sampling flags`() {
-        #expect(OpenAIModel.recommendedDefault == .gpt56Luna)
+        #expect(OpenAIModel.recommendedDefault == .gpt6Luna)
+        #expect(OpenAIModel.recommendedFallback == .gpt56Luna)
         #expect(OpenAIModel.gpt5.info.lifecycle == .deprecated(shutdown: LLMModelInfo.day(2026, 12, 11)))
         #expect(OpenAIModel.gpt5.successor == .gpt56Sol)
         #expect(OpenAIModel.gpt5Nano.successor == .gpt56Luna)
         #expect(!OpenAIModel.current.contains(.gpt5))
-        #expect(OpenAIModel.current(minimumGeneration: 5.6) == [.gpt6Astra, .gpt56Sol, .gpt56Terra, .gpt56Luna])
+        #expect(OpenAIModel.current(minimumGeneration: 5.6) == [.gpt6Astra, .gpt6Sol, .gpt6Luna, .gpt56Sol, .gpt56Terra, .gpt56Luna])
+        #expect(OpenAIModel.gpt41Nano.info.lifecycle == .deprecated(shutdown: LLMModelInfo.day(2026, 10, 23)))
+        #expect(OpenAIModel.gpt41Nano.successor == .gpt56Luna)
+        #expect(!OpenAIModel.current.contains(.gpt41Nano))
+        #expect(OpenAIModel.gpt55.info.contextWindow == 1_050_000)
         #expect(!OpenAIModel.gpt56Luna.info.supportsTemperature)
         #expect(OpenAIModel.gpt41.info.supportsTemperature)
         #expect(OpenAIModel.gpt6Astra.modelID == "gpt-6-astra")
+    }
+
+    /// Facts from the 2026-09-23 re-verification that a stale catalog would get wrong.
+    @Test
+    func `Retired and deprecated presets walk to documented replacements`() {
+        #expect(GroqModel.current == [.gptOSS120B, .gptOSS20B], "Groq shut the Llama pair for free and developer keys on 2026-08-16")
+        #expect(GroqModel.llama3370BVersatile.successor == .gptOSS120B)
+        #expect(GroqModel.llama318BInstant.successor == .gptOSS20B)
+        #expect(QwenModel.qwenTurbo.info.lifecycle == .deprecated(shutdown: LLMModelInfo.day(2026, 10, 10)))
+        #expect(QwenModel.qwenTurbo.successor == .qwenFlash)
+        #expect(QwenModel.recommendedDefault == .qwen37Flash)
+        #expect(!QwenModel.current.contains(.qwenTurbo))
+        #expect(GLMModel.glm45Flash.successor == .glm47Flash)
+        #expect(!GLMModel.current.contains(.glm45Flash))
+        #expect(GLMModel.recommendedFallback == .glm46VFlash)
+    }
+
+    @Test
+    func `Image input and roster facts follow the provider pages`() {
+        #expect(MistralModel.mistralSmall.info.supportsImageInput, "Small 4 is multimodal")
+        #expect(MistralModel.current.allSatisfy { $0.info.pricing != nil && $0.info.contextWindow == 262_144 })
+        #expect(KimiModel.currentWithImageInput == KimiModel.current, "every Kimi model takes images")
+        #expect(QwenModel.currentWithImageInput.contains(.qwen37Flash))
+        #expect(!QwenModel.currentWithImageInput.contains(.qwenFlash), "the qwen-flash alias pins a text-only 2025 snapshot")
+        #expect(!QwenModel.currentWithImageInput.contains(.qwen37Max))
+        #expect(DoubaoModel.seed21Pro.modelID == "doubao-seed-2-1-pro-260915", "Ark accepts dated, hyphenated IDs")
+        #expect(DoubaoModel.recommendedDefault == .seed21Lite)
+        #expect(OpenRouterModel.freeRouter.hasFreeTier)
+        #expect(OpenRouterModel.qwen38Free.modelID == "qwen/qwen3.8-27b:free")
+        #expect(OpenRouterModel.recommendedFallback == .auto)
     }
 
     @Test
@@ -88,6 +123,10 @@ struct OpenAICatalogTests {
         #expect(OpenRouterModel.defaultEndpoint.baseURL.absoluteString == "https://openrouter.ai/api/v1")
         #expect(DeepSeekModel.defaultEndpoint.baseURL.absoluteString == "https://api.deepseek.com/v1")
         #expect(DeepSeekModel.defaultEndpoint.structuredOutputMode == .jsonObject)
+        // Kimi and the Qwen 3.7+ series accept json_schema, but neither endpoint switches until a live run confirms it.
+        #expect(KimiModel.defaultEndpoint.structuredOutputMode == .jsonObject)
+        #expect(QwenModel.defaultEndpoint.structuredOutputMode == .jsonObject)
+        #expect(DoubaoModel.defaultEndpoint.structuredOutputMode == .jsonSchema)
         #expect(DoubaoModel.defaultEndpoint.baseURL.absoluteString == "https://ark.cn-beijing.volces.com/api/v3")
     }
 

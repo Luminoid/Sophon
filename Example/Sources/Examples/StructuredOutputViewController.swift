@@ -5,7 +5,7 @@
 //  One-call structured generation through the cross-provider `LLMClient`:
 //  prompt in, schema-constrained JSON out, decoded straight into a Swift type.
 //  The schema is written once; each client encodes it in its provider's
-//  dialect.
+//  dialect. The provider and model come from the shared picker.
 //
 
 import SophonCore
@@ -40,7 +40,7 @@ final class StructuredOutputViewController: ExamplePageViewController {
 
     private var generateTask: Task<Void, Never>?
 
-    private lazy var providerLabel = makeFootnoteLabel()
+    private lazy var modelPicker = ExampleModelPicker(owner: self)
     private lazy var inputTextView = makeInputTextView(text: Self.sampleText)
     private lazy var resultTextView = makeResultTextView()
     private lazy var analyzeButton = makeActionButton("Analyze") { [weak self] in self?.analyze() }
@@ -65,7 +65,8 @@ final class StructuredOutputViewController: ExamplePageViewController {
     override func viewDidLoad() {
         super.viewDidLoad()
 
-        stackView.addArrangedSubview(providerLabel)
+        addSectionHeader("Provider and Model")
+        stackView.addArrangedSubview(modelPicker.button)
 
         addSectionHeader("Input")
         stackView.addArrangedSubview(inputTextView)
@@ -75,14 +76,14 @@ final class StructuredOutputViewController: ExamplePageViewController {
         stackView.addArrangedSubview(resultTextView)
         addFootnote(
             "generateStructured sends the LLMSchema in the provider's dialect (Gemini responseSchema, OpenAI strict json_schema or json_object, Anthropic output_config), "
-                + "retries transient failures per the retry policy, repairs truncated JSON, and decodes into TextAnalysis. Pick the provider in Settings."
+                + "retries transient failures per the retry policy, repairs truncated JSON, and decodes into TextAnalysis."
         )
     }
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
-        let provider = ExampleProviders.selected
-        providerLabel.text = "\(provider.title) · \(provider.client.currentModelID)"
+        // Settings can change the selection while this page is off screen.
+        modelPicker.reload()
     }
 
     override func viewDidAppear(_ animated: Bool) {
@@ -99,14 +100,17 @@ final class StructuredOutputViewController: ExamplePageViewController {
             return
         }
         let provider = ExampleProviders.selected
-        guard provider.configuration.isAvailable else {
-            resultTextView.text = "Enable \(provider.title) in Settings and add an API key."
+        guard provider.isAvailable else {
+            resultTextView.text = "Set up \(provider.title) in Settings (API key and toggle), or pick another provider above."
             return
         }
         generateTask?.cancel()
         setBusy(true, on: analyzeButton)
         resultTextView.text = ""
         let prompt = "Analyze the following text.\n\n" + text
+        let modelID = provider.client.currentModelID
+        let started = ContinuousClock.now
+        ExampleLog.info("Structured Output: analyzing \(text.count) characters with \(provider.title) (\(modelID))")
         // A cancelled task must not touch UI afterwards: a newer analyze owns
         // the result view and button by then.
         generateTask = Task { [weak self] in
@@ -121,8 +125,9 @@ final class StructuredOutputViewController: ExamplePageViewController {
                     retryPolicy: nil
                 )
                 guard let self, !Task.isCancelled else { return }
+                ExampleLog.info("Structured Output: \(provider.title) returned a TextAnalysis in \(ExampleLog.elapsed(since: started))")
                 resultTextView.text = """
-                provider: \(provider.title) (\(provider.client.currentModelID))
+                provider: \(provider.title) (\(modelID))
                 sentiment: \(analysis.sentiment)
                 keywords: \(analysis.keywords.joined(separator: ", "))
                 summary: \(analysis.summary)
@@ -130,6 +135,7 @@ final class StructuredOutputViewController: ExamplePageViewController {
                 setBusy(false, on: analyzeButton)
             } catch {
                 guard let self, !Task.isCancelled else { return }
+                ExampleLog.error("Structured Output: \(provider.title) (\(modelID)) failed: \(error.localizedDescription)")
                 resultTextView.text = "Error: \(error.localizedDescription)"
                 setBusy(false, on: analyzeButton)
             }

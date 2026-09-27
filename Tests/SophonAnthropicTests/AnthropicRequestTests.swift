@@ -4,7 +4,8 @@
 //
 //  Request building for the Messages API: headers (key never in the URL),
 //  content blocks by MIME type with media before text, system hoisting,
-//  structured output via output_config, effort, and temperature gating.
+//  text-only assistant turns, structured output via output_config, effort,
+//  and temperature gating.
 //
 
 import Foundation
@@ -98,6 +99,26 @@ struct AnthropicRequestTests {
         let messages = try #require(json["messages"] as? [[String: Any]])
         #expect(messages.map { $0["role"] as? String } == ["user", "assistant", "user"])
         #expect(json["temperature"] == nil)
+    }
+
+    /// Images and documents belong to user turns on the Messages API.
+    @Test
+    func `Assistant turns keep their text, drop media, and are skipped when emptied`() throws {
+        let contents = [
+            LLMMessage(parts: [.inlineData(mimeType: "image/jpeg", data: "QUJD"), .text("what is this?")], role: .user),
+            LLMMessage(parts: [.inlineData(mimeType: "image/jpeg", data: "QUJD"), .text("a plant")], role: .assistant),
+            LLMMessage(parts: [.inlineData(mimeType: "image/jpeg", data: "QUJD")], role: .assistant),
+            LLMMessage(parts: [.text("which one?")], role: .user),
+        ]
+        let json = try body(makeClient().buildMultiTurnRequest(contents: contents, apiKey: "k"))
+
+        let messages = try #require(json["messages"] as? [[String: Any]])
+        #expect(messages.map { $0["role"] as? String } == ["user", "assistant", "user"])
+        let userBlocks = try #require(messages[0]["content"] as? [[String: Any]])
+        #expect(userBlocks.map { $0["type"] as? String } == ["image", "text"])
+        let assistantBlocks = try #require(messages[1]["content"] as? [[String: Any]])
+        #expect(assistantBlocks.map { $0["type"] as? String } == ["text"])
+        #expect(assistantBlocks[0]["text"] as? String == "a plant")
     }
 
     @Test

@@ -42,6 +42,9 @@ struct OpenAIResponsesInputMessage: Encodable {
 
 enum OpenAIResponsesContentPart: Encodable {
     case inputText(String)
+    /// A prior assistant turn's text: `{"type": "output_text", "text": ...}`.
+    /// The API rejects `input_text` under the assistant role.
+    case outputText(String)
     /// `{"type": "input_image", "image_url": "data:<mime>;base64,..."}`
     case inputImage(dataURL: String)
     /// `{"type": "input_file", "filename": ..., "file_data": "data:...;base64,..."}`
@@ -52,6 +55,9 @@ enum OpenAIResponsesContentPart: Encodable {
         switch self {
         case let .inputText(text):
             try container.encode("input_text", forKey: .type)
+            try container.encode(text, forKey: .text)
+        case let .outputText(text):
+            try container.encode("output_text", forKey: .type)
             try container.encode(text, forKey: .text)
         case let .inputImage(dataURL):
             try container.encode("input_image", forKey: .type)
