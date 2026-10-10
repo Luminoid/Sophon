@@ -1,8 +1,9 @@
 //
-//  ExampleViewController.swift
+//  ExampleCatalogViewController.swift
 //  SophonExample
 //
 //  Catalog list that navigates to a page per demonstrated capability.
+//  Command-Comma opens Settings from here.
 //
 
 import UIKit
@@ -21,16 +22,17 @@ private struct ExampleSection {
     let items: [ExampleItem]
 }
 
+/// Its own constant so Command-Comma opens the same page the row does.
+private let settingsItem = ExampleItem(
+    title: "Settings",
+    subtitle: "Providers, API keys, feature toggles, models",
+    iconName: "gearshape",
+    makeViewController: { SettingsViewController() }
+)
+
 private let exampleSections: [ExampleSection] = [
     // Keys first: the generation demos need a stored API key.
-    ExampleSection(title: "Setup", items: [
-        ExampleItem(
-            title: "Settings",
-            subtitle: "Providers, API keys, feature toggles, models",
-            iconName: "gearshape",
-            makeViewController: { SettingsViewController() }
-        ),
-    ]),
+    ExampleSection(title: "Setup", items: [settingsItem]),
     ExampleSection(title: "Generation", items: [
         ExampleItem(
             title: "Structured Output",
@@ -40,9 +42,15 @@ private let exampleSections: [ExampleSection] = [
         ),
         ExampleItem(
             title: "Chat",
-            subtitle: "Multi-turn conversation with generateText",
+            subtitle: "Multi-turn conversation with a system message and generateText",
             iconName: "bubble.left.and.bubble.right",
             makeViewController: { ChatViewController() }
+        ),
+        ExampleItem(
+            title: "Image Input",
+            subtitle: "A picture and a question with encodeImages and generateText",
+            iconName: "photo",
+            makeViewController: { ImageInputViewController() }
         ),
     ]),
     ExampleSection(title: "Core", items: [
@@ -69,19 +77,24 @@ private struct InfoItem {
         self.iconName = iconName
         self.isLink = isLink
     }
+
+    /// A string from the app's Info.plist, so the row follows the build settings.
+    static func bundleValue(_ key: String) -> String? {
+        Bundle.main.infoDictionary?[key] as? String
+    }
 }
 
 private let aboutItems: [InfoItem] = [
-    InfoItem("Version", detail: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "—", iconName: "tag"),
+    InfoItem("Version", detail: InfoItem.bundleValue("CFBundleShortVersionString") ?? "—", iconName: "tag"),
     InfoItem("GitHub", detail: "Luminoid/Sophon", iconName: "link", isLink: true),
-    InfoItem("Platform", detail: "iOS 18+ demo · package also supports Mac Catalyst 18+ and macOS 15+ (Foundation)", iconName: "iphone"),
-    InfoItem("Swift", detail: "6.2 · Zero dependencies", iconName: "swift"),
+    InfoItem("Platform", detail: InfoItem.bundleValue("MinimumOSVersion").map { "iOS \($0) or later" } ?? "iOS", iconName: "iphone"),
+    InfoItem("Dependencies", detail: "None", iconName: "shippingbox"),
     InfoItem("License", detail: "MIT", iconName: "doc.text"),
 ]
 
-// MARK: - ExampleViewController
+// MARK: - ExampleCatalogViewController
 
-final class ExampleViewController: UIViewController, UITableViewDataSource, UITableViewDelegate {
+final class ExampleCatalogViewController: UIViewController, UITableViewDataSource, UITableViewDelegate {
     // MARK: - Constants
 
     private static let githubURL = URL(string: "https://github.com/Luminoid/Sophon")
@@ -94,8 +107,19 @@ final class ExampleViewController: UIViewController, UITableViewDataSource, UITa
         tableView.dataSource = self
         tableView.delegate = self
         tableView.register(UITableViewCell.self, forCellReuseIdentifier: "cell")
+        // Rows keep a readable line length on a wide iPad window.
+        tableView.cellLayoutMarginsFollowReadableWidth = true
         return tableView
     }()
+
+    /// Lets Command-Comma reach the list; a pushed page takes over first responder.
+    override var canBecomeFirstResponder: Bool { true }
+
+    override var keyCommands: [UIKeyCommand]? {
+        let settings = UIKeyCommand(input: ",", modifierFlags: .command, action: #selector(openSettingsFromKeyboard))
+        settings.discoverabilityTitle = "Open Settings"
+        return [settings]
+    }
 
     // MARK: - Lifecycle
 
@@ -112,6 +136,31 @@ final class ExampleViewController: UIViewController, UITableViewDataSource, UITa
             tableView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             tableView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
         ])
+    }
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        becomeFirstResponder()
+    }
+
+    override func viewWillDisappear(_ animated: Bool) {
+        super.viewWillDisappear(animated)
+        // A pushed page would otherwise find Command-Comma still answered here.
+        resignFirstResponder()
+    }
+
+    // MARK: - Actions
+
+    /// Only while the list is on top; a page pushed over it has its own shortcuts.
+    @objc private func openSettingsFromKeyboard() {
+        guard navigationController?.topViewController === self else { return }
+        open(settingsItem)
+    }
+
+    private func open(_ item: ExampleItem) {
+        let detail = item.makeViewController()
+        detail.title = item.title
+        navigationController?.pushViewController(detail, animated: true)
     }
 
     // MARK: - Data Source
@@ -138,7 +187,8 @@ final class ExampleViewController: UIViewController, UITableViewDataSource, UITa
             var config = cell.defaultContentConfiguration()
             config.text = info.title
             config.secondaryText = info.detail
-            config.secondaryTextProperties.color = info.isLink ? .tintColor : .secondaryLabel
+            // The tint reaches only about 4:1 on the light cell background; the link color clears 4.5:1.
+            config.secondaryTextProperties.color = info.isLink ? ExampleControls.linkTextColor : .secondaryLabel
             config.image = UIImage(systemName: info.iconName)
             cell.contentConfiguration = config
             cell.accessoryType = info.isLink ? .disclosureIndicator : .none
@@ -146,7 +196,7 @@ final class ExampleViewController: UIViewController, UITableViewDataSource, UITa
             // Cells are reused, so both branches set the link traits explicitly.
             if info.isLink {
                 cell.accessibilityTraits.insert(.link)
-                cell.accessibilityHint = "Opens in Safari."
+                cell.accessibilityHint = "Opens in the browser."
             } else {
                 cell.accessibilityTraits.remove(.link)
                 cell.accessibilityHint = nil
@@ -178,9 +228,6 @@ final class ExampleViewController: UIViewController, UITableViewDataSource, UITa
             return
         }
 
-        let item = exampleSections[indexPath.section].items[indexPath.row]
-        let detail = item.makeViewController()
-        detail.title = item.title
-        navigationController?.pushViewController(detail, animated: true)
+        open(exampleSections[indexPath.section].items[indexPath.row])
     }
 }

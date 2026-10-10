@@ -7,8 +7,9 @@
 "anthropic.error.contentBlocked" = "Claude 拒絕處理此內容。";
 "anthropic.error.insufficientQuota" = "Claude API 帳戶餘額不足，請在 Claude 主控台檢查帳單。";
 "anthropic.error.invalidAPIKey" = "Claude API 金鑰無效，請在設定中檢查。";
-"anthropic.error.invalidEndpoint" = "設定的 API 端點無效。";
-"anthropic.error.invalidRequest" = "Claude 拒絕了該請求。";
-"anthropic.error.modelRetired" = "所選 Claude 模型已不可用，已重設為預設模型，請重試。";
+"anthropic.error.invalidEndpoint" = "設定的 Claude API 端點無效（%@）。";
+"anthropic.error.invalidRequest" = "Claude 拒絕了該請求（%@）。";
+"anthropic.error.modelRetired" = "所選 Claude 模型已不可用（%@），已切換至備用模型，請重試。";
 "anthropic.error.overloaded" = "Claude 暫時過載，請稍後重試。";
-"anthropic.error.serverError" = "Claude 伺服器錯誤";
+"anthropic.error.pinnedModelRetired" = "請求的 Claude 模型已不可用（%@），所選模型未變更。";
+"anthropic.error.serverError" = "Claude 伺服器錯誤（%d）";

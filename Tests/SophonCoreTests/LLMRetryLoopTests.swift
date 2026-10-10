@@ -5,11 +5,13 @@
 //  Unit tests for the shared retry loop with a fake error type: transient
 //  backoff, permanent short-circuit, one-shot fallback on a retired model,
 //  image downscale on transport failure, the size-only retry of an oversized
-//  request, and unclassified errors passing through unretried.
+//  request, unclassified errors passing through unretried, and a cancellation
+//  leaving as `CancellationError` from every step.
 //
 
 import Foundation
 import SophonCore
+import SophonTestSupport
 import Testing
 
 private enum FakeError: LLMClientError {
@@ -19,6 +21,7 @@ private enum FakeError: LLMClientError {
     case transport
     case tooLarge
 
+    var kind: LLMErrorKind { self == .transport ? .transport : .serverUnavailable }
     var isRetryable: Bool { self == .transient || self == .transport || self == .tooLarge }
     var isModelRetired: Bool { self == .retired }
     var shouldCompressImagesOnRetry: Bool { self == .transport || self == .tooLarge }
@@ -27,6 +30,30 @@ private enum FakeError: LLMClientError {
 }
 
 private struct UnrelatedError: Error {}
+
+/// A retryable error that names its own wait, as Gemini's body `RetryInfo` does on any status.
+private struct DelayedError: LLMClientError {
+    let wait: TimeInterval
+
+    var kind: LLMErrorKind { .serverUnavailable }
+    var isRetryable: Bool { true }
+    var isModelRetired: Bool { false }
+    var shouldCompressImagesOnRetry: Bool { false }
+    var detail: LLMErrorDetail? { LLMErrorDetail(retryAfter: wait) }
+    var errorDescription: String? { nil }
+}
+
+/// A count that a task and the test waiting on it can both reach.
+private final class AttemptCounter: @unchecked Sendable {
+    private let lock = NSLock()
+    private var count = 0
+
+    var value: Int { lock.withLock { count } }
+
+    func increment() {
+        lock.withLock { count += 1 }
+    }
+}
 
 struct LLMRetryLoopTests {
     /// Sub-millisecond delays so the backoff path runs without slowing the suite.
@@ -38,56 +65,115 @@ struct LLMRetryLoopTests {
     }
 
     /// Runs the loop with `outcomes` consumed one per attempt: nil means decode
-    /// succeeds, an error means decode throws it.
+    /// succeeds, an error means decode throws it. The loop's lines go to `recorder`.
     private static func run(
         policy: LLMRetryPolicy = fastPolicy,
         canDownscaleImages: Bool = true,
         outcomes: [Error?],
         headers: [String: String]? = nil,
-        log: (SophonLogLevel, String) -> Void = { _, _ in }
+        recorder: LLMLogRecorder = LLMLogRecorder(),
+        metadata: LLMResponseMetadata? = nil
     ) async throws -> (result: String, variants: [LLMRequestVariant]) {
         var remaining = outcomes
         var variants: [LLMRequestVariant] = []
         let response = try makeResponse(headers: headers)
-        let result = try await LLMRetryLoop.run(
-            providerName: "Fake",
-            label: "test",
-            policy: policy,
-            initialModelID: "primary",
-            fallbackModelID: "fallback",
-            canDownscaleImages: canDownscaleImages,
-            log: log,
-            buildRequest: { variant in
-                variants.append(variant)
-                return URLRequest(url: response.url ?? URL(fileURLWithPath: "/"))
-            },
-            perform: { _ in (Data(), response) },
-            decode: { _, _ in
-                let outcome = remaining.isEmpty ? nil : remaining.removeFirst()
-                if let outcome { throw outcome }
-                return "ok"
-            }
-        )
+        let result = try await recorder.record {
+            try await LLMRetryLoop.run(
+                providerName: "Fake",
+                label: "test",
+                policy: policy,
+                initialModelID: "primary",
+                fallbackModelID: "fallback",
+                canDownscaleImages: canDownscaleImages,
+                category: .core,
+                metadata: { _, response in metadata ?? LLMResponseMetadata(requestID: LLMHTTP.requestID(in: response)) },
+                buildRequest: { variant in
+                    variants.append(variant)
+                    var request = URLRequest(url: response.url ?? URL(fileURLWithPath: "/"))
+                    request.httpBody = Data("{}".utf8)
+                    return request
+                },
+                perform: { _ in (Data(), response) },
+                decode: { _, _ in
+                    let outcome = remaining.isEmpty ? nil : remaining.removeFirst()
+                    if let outcome { throw outcome }
+                    return "ok"
+                }
+            )
+        }
         return (result, variants)
     }
 
     @Test
-    func `A success logs one info line naming the model, the status, and the attempts`() async throws {
-        var lines: [(level: SophonLogLevel, message: String)] = []
-        _ = try await Self.run(outcomes: [FakeError.transient, nil], log: { lines.append(($0, $1)) })
-        let successLines = lines.filter { $0.message.contains("succeeded") }
+    func `A success logs one notice naming the model, the status, the attempts, the request ID, and the tokens`() async throws {
+        let recorder = LLMLogRecorder()
+        let metadata = LLMResponseMetadata(requestID: "req_123", inputTokens: 1200, outputTokens: 340)
+        _ = try await Self.run(outcomes: [FakeError.transient, nil], recorder: recorder, metadata: metadata)
+        let successLines = recorder.entries.filter { $0.message.contains("succeeded") }
         #expect(successLines.count == 1)
-        #expect(successLines.first?.level == .info)
+        #expect(successLines.first?.level == .notice)
+        #expect(successLines.first?.category == "Core")
         #expect(successLines.first?.message.contains("Fake test: primary succeeded in") == true)
-        #expect(successLines.first?.message.contains("(HTTP 200) after 2 attempts") == true)
+        #expect(successLines.first?.message.hasSuffix("(HTTP 200) after 2 attempts; request req_123; tokens 1200 in, 340 out") == true)
     }
 
     @Test
-    func `A first-attempt success logs no attempt count`() async throws {
-        var lines: [String] = []
-        _ = try await Self.run(outcomes: [nil], log: { _, message in lines.append(message) })
-        #expect(lines.count == 1)
-        #expect(lines.first?.hasSuffix("(HTTP 200)") == true)
+    func `A first-attempt success logs no attempt count, and the request ID comes from the response header by default`() async throws {
+        let recorder = LLMLogRecorder()
+        _ = try await Self.run(outcomes: [nil], recorder: recorder)
+        #expect(recorder.entries.count == 1)
+        #expect(recorder.entries.first?.message.hasSuffix("(HTTP 200)") == true)
+
+        let withHeader = LLMLogRecorder()
+        _ = try await Self.run(outcomes: [nil], headers: ["x-request-id": "req_abc"], recorder: withHeader)
+        #expect(withHeader.entries.first?.message.hasSuffix("(HTTP 200); request req_abc") == true)
+    }
+
+    @Test
+    func `A call that fails logs one error summary before the error leaves`() async {
+        let recorder = LLMLogRecorder()
+        await #expect(throws: FakeError.transient) {
+            _ = try await Self.run(
+                outcomes: [FakeError.transient, FakeError.transient, FakeError.transient],
+                headers: ["request-id": "req_9"],
+                recorder: recorder
+            )
+        }
+        let errors = recorder.entries(at: .error)
+        #expect(errors.count == 1)
+        let line = errors.first?.message ?? ""
+        #expect(line.hasPrefix("Fake test: primary failed after 3 attempts in "))
+        #expect(line.contains(": serverUnavailable (HTTP 200, 2 request bytes); request req_9"))
+        #expect(line.contains("FakeError.transient"), "the error's own summary is attached")
+        #expect(recorder.messages(at: .info).count(where: { $0.contains("transient error, retry") }) == 2)
+    }
+
+    @Test
+    func `A permanent failure is summarized after one attempt`() async {
+        let recorder = LLMLogRecorder()
+        await #expect(throws: FakeError.permanent) {
+            _ = try await Self.run(outcomes: [FakeError.permanent], recorder: recorder)
+        }
+        #expect(recorder.messages(at: .error).count == 1)
+        #expect(recorder.messages(at: .error).first?.contains("failed after 1 attempt in ") == true)
+    }
+
+    @Test
+    func `An error that is not a provider error is summarized as unclassified`() async {
+        let recorder = LLMLogRecorder()
+        await #expect(throws: UnrelatedError.self) {
+            _ = try await Self.run(outcomes: [UnrelatedError()], recorder: recorder)
+        }
+        #expect(recorder.messages(at: .error).count == 1)
+        #expect(recorder.messages(at: .error).first?.contains(": unclassified error (HTTP 200, 2 request bytes)") == true)
+    }
+
+    @Test
+    func `The fallback swap is a notice naming both models`() async throws {
+        let recorder = LLMLogRecorder()
+        _ = try await Self.run(outcomes: [FakeError.retired, nil], recorder: recorder)
+        #expect(recorder.messages(at: .notice).contains("Fake test: primary is retired; retrying with fallback model fallback"))
+        #expect(recorder.messages(at: .error).isEmpty)
     }
 
     @Test
@@ -100,8 +186,16 @@ struct LLMRetryLoopTests {
 
     @Test
     func `Exhausting the attempts rethrows the transient error`() async {
-        await #expect(throws: FakeError.self) {
+        await #expect(throws: FakeError.transient) {
             _ = try await Self.run(outcomes: [FakeError.transient, FakeError.transient, FakeError.transient, nil])
+        }
+    }
+
+    @Test
+    func `One attempt means no backoff retry`() async {
+        let single = LLMRetryPolicy(maxAttempts: 1, baseDelay: 0.001, maxDelay: 0.002)
+        await #expect(throws: FakeError.transient) {
+            _ = try await Self.run(policy: single, outcomes: [FakeError.transient, nil])
         }
     }
 
@@ -125,15 +219,15 @@ struct LLMRetryLoopTests {
 
     @Test
     func `A retired fallback is not retried again`() async {
-        await #expect(throws: FakeError.self) {
+        await #expect(throws: FakeError.retired) {
             _ = try await Self.run(outcomes: [FakeError.retired, FakeError.retired, nil])
         }
     }
 
     @Test
     func `Fallback retry is policy-gated`() async {
-        let policy = LLMRetryPolicy(maxAttempts: 3, baseDelay: 0.001, maxDelay: 0.002, retriesWithFallbackModelOn404: false)
-        await #expect(throws: FakeError.self) {
+        let policy = LLMRetryPolicy(maxAttempts: 3, baseDelay: 0.001, maxDelay: 0.002, retriesWithFallbackModelWhenRetired: false)
+        await #expect(throws: FakeError.retired) {
             _ = try await Self.run(policy: policy, outcomes: [FakeError.retired, nil])
         }
     }
@@ -171,7 +265,6 @@ struct LLMRetryLoopTests {
                 policy: Self.fastPolicy,
                 initialModelID: "primary",
                 fallbackModelID: "fallback",
-                log: { _, _ in },
                 buildRequest: { _ in
                     attempts += 1
                     return URLRequest(url: response.url ?? URL(fileURLWithPath: "/"))
@@ -198,7 +291,7 @@ struct LLMRetryLoopTests {
         #expect(attempts == 1)
 
         let noDownscale = LLMRetryPolicy(maxAttempts: 3, baseDelay: 0.001, maxDelay: 0.002, downscalesImagesOnRetry: false)
-        await #expect(throws: FakeError.self) {
+        await #expect(throws: FakeError.tooLarge) {
             _ = try await Self.run(policy: noDownscale, outcomes: [FakeError.tooLarge, nil])
         }
     }
@@ -210,22 +303,217 @@ struct LLMRetryLoopTests {
         }
     }
 
-    @Test
-    func `A Retry-After header is honored and clamped to maxDelay`() async throws {
-        // Retry-After of 9999s must not stall the test: the policy caps it at 2 ms.
-        let (result, variants) = try await Self.run(outcomes: [FakeError.transient, nil], headers: ["Retry-After": "9999"])
+    @Test(.timeLimit(.minutes(1)))
+    func `A Retry-After within maxDelay is the wait the loop takes`() async throws {
+        // A computed backoff would print 0.0s; only the header explains 0.3s.
+        let policy = LLMRetryPolicy(maxAttempts: 3, baseDelay: 0.001, maxDelay: 0.5, usesJitter: false)
+        let recorder = LLMLogRecorder()
+        let (result, variants) = try await Self.run(
+            policy: policy,
+            outcomes: [FakeError.transient, nil],
+            headers: ["Retry-After": "0.3"],
+            recorder: recorder
+        )
         #expect(result == "ok")
         #expect(variants.count == 2)
+        #expect(recorder.contains("transient error, retry 1/2 in 0.3s"))
+
+        // Ignored when the policy says so: the computed backoff stands.
+        let deaf = LLMRetryPolicy(maxAttempts: 3, baseDelay: 0.001, maxDelay: 0.5, honorsRetryAfter: false, usesJitter: false)
+        #expect(deaf.backoffDelay(retry: 1, retryAfter: 0.4) == 0.001)
+        #expect(Self.fastPolicy.backoffDelay(retry: 1, retryAfter: 0.0015) == 0.0015)
     }
 
-    @Test
-    func `A cancelled task stops before the next attempt`() async {
-        let task = Task {
-            try await Self.run(outcomes: [FakeError.transient, FakeError.transient, FakeError.transient, nil])
+    @Test(.timeLimit(.minutes(1)))
+    func `A server wait beyond maxDelay ends the call instead of retrying early`() async {
+        let recorder = LLMLogRecorder()
+        do {
+            _ = try await Self.run(
+                outcomes: [FakeError.transient, nil],
+                headers: ["Retry-After": "37"],
+                recorder: recorder
+            )
+            Issue.record("Expected the transient error")
+        } catch FakeError.transient {
+            // expected: the error the server answered with, at once
+        } catch {
+            Issue.record("Expected the transient error, got \(error)")
         }
+        #expect(recorder.messages(at: .notice).contains { $0.contains("the server asks for 37s") })
+        #expect(!recorder.contains("transient error, retry"), "no retry goes out before the time the server named")
+        #expect(recorder.messages(at: .error).count == 1, "the refusal to wait still ends in one failure summary")
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func `A wait the error carries is the one the loop takes, with no header`() async throws {
+        // A computed backoff would print 0.0s; only the error's own wait explains 0.3s.
+        let policy = LLMRetryPolicy(maxAttempts: 3, baseDelay: 0.001, maxDelay: 0.5, usesJitter: false)
+        let recorder = LLMLogRecorder()
+        let (result, variants) = try await Self.run(policy: policy, outcomes: [DelayedError(wait: 0.3), nil], recorder: recorder)
+        #expect(result == "ok")
+        #expect(variants.count == 2)
+        #expect(recorder.contains("transient error, retry 1/2 in 0.3s"))
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func `A long wait the error carries ends the call, as a header's would`() async {
+        let recorder = LLMLogRecorder()
+        do {
+            _ = try await Self.run(outcomes: [DelayedError(wait: 37), nil], recorder: recorder)
+            Issue.record("Expected the delayed error")
+        } catch is DelayedError {
+            // expected: the error the server answered with, at once
+        } catch {
+            Issue.record("Expected the delayed error, got \(error)")
+        }
+        #expect(recorder.messages(at: .notice).contains { $0.contains("the server asks for 37s") })
+        #expect(!recorder.contains("transient error, retry"))
+        #expect(recorder.messages(at: .error).first?.contains("server asked to wait 37s") == true)
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func `The error's wait wins over the header`() async throws {
+        let policy = LLMRetryPolicy(maxAttempts: 3, baseDelay: 0.001, maxDelay: 0.5, usesJitter: false)
+        let recorder = LLMLogRecorder()
+        _ = try await Self.run(policy: policy, outcomes: [DelayedError(wait: 0.2), nil], headers: ["Retry-After": "0.4"], recorder: recorder)
+        #expect(recorder.contains("transient error, retry 1/2 in 0.2s"))
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func `A policy can clamp a long server wait and retry anyway`() async throws {
+        // Retry-After of 9999s must not stall the test: the policy caps it at 2 ms.
+        var clamping = Self.fastPolicy
+        clamping.stopsWhenServerDelayExceedsMaxDelay = false
+        let recorder = LLMLogRecorder()
+        let (result, variants) = try await Self.run(
+            policy: clamping,
+            outcomes: [FakeError.transient, nil],
+            headers: ["Retry-After": "9999"],
+            recorder: recorder
+        )
+        #expect(result == "ok")
+        #expect(variants.count == 2)
+        #expect(recorder.contains("transient error, retry 1/2 in 0.0s"))
+
+        // A policy that ignores the header never stops for it either.
+        var deaf = Self.fastPolicy
+        deaf.honorsRetryAfter = false
+        let (ignored, _) = try await Self.run(policy: deaf, outcomes: [FakeError.transient, nil], headers: ["Retry-After": "9999"])
+        #expect(ignored == "ok")
+    }
+
+    // MARK: - Requested Model
+
+    @Test
+    func `The sent body's model reaches decode only on the statuses that name a model`() async throws {
+        var seen: [String?] = []
+        for status in [404, 200, 400] {
+            let url = try #require(URL(string: "https://example.com"))
+            let response = try #require(HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: nil))
+            _ = try await LLMRetryLoop.run(
+                providerName: "Fake",
+                label: "test",
+                policy: Self.fastPolicy,
+                initialModelID: "primary",
+                fallbackModelID: "fallback",
+                category: .core,
+                metadata: { _, _ in LLMResponseMetadata() },
+                requestedModelOnStatuses: [400, 404],
+                buildRequest: { variant in
+                    var request = URLRequest(url: url)
+                    request.httpBody = Data(#"{"messages":[],"model":"\#(variant.modelID)"}"#.utf8)
+                    return request
+                },
+                perform: { _ in (Data(), response) },
+                decode: { _, _, requestedModelID in
+                    seen.append(requestedModelID)
+                    return "ok"
+                }
+            )
+        }
+        #expect(seen == ["primary", nil, "primary"])
+    }
+
+    // MARK: - Cancellation
+
+    @Test(.timeLimit(.minutes(1)))
+    func `A task cancelled during an attempt stops there`() async throws {
+        let attempts = AttemptCounter()
+        let response = try Self.makeResponse()
+        let policy = Self.fastPolicy
+        let task = Task {
+            try await LLMRetryLoop.run(
+                providerName: "Fake",
+                label: "test",
+                policy: policy,
+                initialModelID: "primary",
+                fallbackModelID: "fallback",
+                buildRequest: { _ in
+                    attempts.increment()
+                    // The caller cancels while the first attempt is in flight.
+                    withUnsafeCurrentTask { $0?.cancel() }
+                    return URLRequest(url: response.url ?? URL(fileURLWithPath: "/"))
+                },
+                perform: { _ in (Data(), response) },
+                decode: { _, _ -> String in throw FakeError.transient }
+            )
+        }
+        await #expect(throws: CancellationError.self) {
+            _ = try await task.value
+        }
+        #expect(attempts.value == 1, "a cancelled call is reported as cancelled, not retried")
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func `A task cancelled during the backoff wait leaves at once`() async throws {
+        // Five seconds of backoff: only a cancellation ends this test in time.
+        let slow = LLMRetryPolicy(maxAttempts: 3, baseDelay: 5, maxDelay: 5, usesJitter: false)
+        let started = ContinuousClock.now
+        let recorder = LLMLogRecorder()
+        let task = Task {
+            try await Self.run(policy: slow, outcomes: [FakeError.transient, nil], recorder: recorder)
+        }
+        // Wait for the loop to reach the backoff, counting polls rather than time:
+        // a busy test host can hold the task back for longer than any fixed sleep.
+        var polls = 0
+        while !recorder.contains("transient error, retry 1/"), polls < 500 {
+            polls += 1
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        try #require(recorder.contains("transient error, retry 1/"), "the loop never reached its backoff wait")
         task.cancel()
         await #expect(throws: CancellationError.self) {
             _ = try await task.value
         }
+        #expect(ContinuousClock.now - started < .seconds(4))
+        #expect(recorder.messages(at: .error).isEmpty, "a cancellation is not a failure")
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func `A task cancelled before it starts never builds a request`() async throws {
+        let attempts = AttemptCounter()
+        let response = try Self.makeResponse()
+        let policy = Self.fastPolicy
+        let task = Task {
+            // Cancelled by the time the loop is entered: only its own check can notice.
+            withUnsafeCurrentTask { $0?.cancel() }
+            return try await LLMRetryLoop.run(
+                providerName: "Fake",
+                label: "test",
+                policy: policy,
+                initialModelID: "primary",
+                fallbackModelID: "fallback",
+                buildRequest: { _ in
+                    attempts.increment()
+                    return URLRequest(url: response.url ?? URL(fileURLWithPath: "/"))
+                },
+                perform: { _ in (Data(), response) },
+                decode: { _, _ -> String in "ok" }
+            )
+        }
+        await #expect(throws: CancellationError.self) {
+            _ = try await task.value
+        }
+        #expect(attempts.value == 0)
     }
 }

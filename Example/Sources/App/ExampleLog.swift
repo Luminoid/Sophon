@@ -2,10 +2,11 @@
 //  ExampleLog.swift
 //  SophonExample
 //
-//  The app's own log lines (key user actions and request outcomes) plus the
-//  handler that routes Sophon's lines into the same subsystem. Real apps do
-//  the same with their logging facility: every configuration takes a
-//  `logHandler`, and the package never links a logger of its own.
+//  The app's own log lines (key user actions and request outcomes). Sophon
+//  writes its own lines under `dev.luminoid.sophon`; the app only turns its
+//  threshold down to `.debug`, so both subsystems show the whole story. An
+//  app with a log store of its own would also set `SophonLog.handler` to
+//  forward Sophon's entries there.
 //
 
 import Foundation
@@ -17,7 +18,6 @@ enum ExampleLog {
 
     private static let subsystem = "dev.luminoid.sophon.example"
     private static let app = Logger(subsystem: subsystem, category: "app")
-    private static let sophon = Logger(subsystem: subsystem, category: "sophon")
 
     // MARK: - App Lines
 
@@ -30,6 +30,12 @@ enum ExampleLog {
         app.error("\(message, privacy: .public)")
     }
 
+    /// A failure with its error: the message and the error's summary (domain and code, or enum
+    /// case) are public; the localized text can quote a provider message, so it stays private.
+    static func error(_ message: String, error: any Error) {
+        app.error("\(message, privacy: .public) [\(SophonLog.describe(error).summary, privacy: .public)] \(error.localizedDescription, privacy: .private)")
+    }
+
     /// "1.23s" since `start`, for the request lines.
     static func elapsed(since start: ContinuousClock.Instant) -> String {
         let duration = ContinuousClock.now - start
@@ -37,16 +43,12 @@ enum ExampleLog {
         return String(format: "%.2fs", seconds)
     }
 
-    // MARK: - Sophon Bridge
+    // MARK: - Sophon
 
-    /// Sophon's lines under the app's subsystem, one category apart. `.debug`
-    /// can echo model output, so it stays private, as in the package default.
-    static let sophonHandler: SophonLogHandler = { level, message in
-        switch level {
-        case .debug: sophon.debug("\(message, privacy: .private)")
-        case .info: sophon.info("\(message, privacy: .public)")
-        case .warning: sophon.warning("\(message, privacy: .public)")
-        case .error: sophon.error("\(message, privacy: .public)")
-        }
+    /// Writes every Sophon line, debug included: a demo app is where the
+    /// retry loop and the decoding steps should be visible. Watch them with
+    /// `log stream --level debug --predicate 'subsystem BEGINSWITH "dev.luminoid.sophon"'`.
+    static func configureSophonLogging() {
+        SophonLog.minimumLevel = .debug
     }
 }

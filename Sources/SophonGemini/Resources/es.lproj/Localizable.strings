@@ -3,10 +3,13 @@
 //  SophonGemini
 //
 
-"gemini.error.apiKeyMissing" = "Clave API de Gemini no configurada. Agréguela en Ajustes.";
+"gemini.error.apiKeyMissing" = "La clave de API de Gemini no está configurada. Agréguela en Ajustes.";
 "gemini.error.contentBlocked" = "Gemini no pudo analizar este contenido.";
-"gemini.error.invalidAPIKey" = "Clave API de Gemini inválida. Verifique su clave en Ajustes.";
-"gemini.error.invalidModelID" = "El ID del modelo de Gemini seleccionado no es válido. Verifique la selección de modelo en Ajustes.";
-"gemini.error.invalidRequest" = "Gemini rechazó la solicitud.";
-"gemini.error.modelRetired" = "El modelo de Gemini seleccionado ya no está disponible. Restablecido al predeterminado. Inténtelo de nuevo.";
-"gemini.error.serverError" = "Error del servidor Gemini";
+"gemini.error.dailyQuotaExceeded" = "El proyecto de esta clave de API alcanzó el límite diario de solicitudes de Gemini para este modelo. El límite se restablece a la medianoche, hora del Pacífico; configurar la facturación lo aumenta.";
+"gemini.error.invalidAPIKey" = "La clave de API de Gemini no es válida. Verifique su clave en Ajustes.";
+"gemini.error.invalidEndpoint" = "El endpoint configurado de la API de Gemini no es válido (%@).";
+"gemini.error.invalidModelID" = "El ID del modelo de Gemini seleccionado no es válido (%@). Verifique la selección de modelo en Ajustes.";
+"gemini.error.invalidRequest" = "Gemini rechazó la solicitud (%@).";
+"gemini.error.modelRetired" = "El modelo de Gemini seleccionado ya no está disponible (%@). Se cambió a un modelo alternativo. Inténtelo de nuevo.";
+"gemini.error.pinnedModelRetired" = "El modelo de Gemini solicitado ya no está disponible (%@). El modelo seleccionado no se cambió.";
+"gemini.error.serverError" = "Error del servidor de Gemini (%d)";

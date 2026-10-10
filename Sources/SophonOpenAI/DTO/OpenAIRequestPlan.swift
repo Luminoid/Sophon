@@ -3,7 +3,7 @@
 //  SophonOpenAI
 //
 //  The resolved inputs of a request body and the body itself in either wire
-//  format; `OpenAIRequestBodies` maps one onto the other.
+//  format; `OpenAIRequestMapper` maps one onto the other.
 //
 
 import Foundation
@@ -19,6 +19,11 @@ struct OpenAIRequestPlan {
     let temperature: Double?
     let maxOutputTokens: Int
     let schema: LLMSchema?
+    /// The caller decodes the response as JSON, schema or not
+    /// (`generateStructured`): the request then asks for JSON mode.
+    var expectsJSON = false
+    /// Whether the Responses API keeps the response for later retrieval.
+    var storesResponses = false
 }
 
 enum OpenAIRequestBody: Encodable {

@@ -1,5 +1,5 @@
 //
-//  OpenAIRequestBodies.swift
+//  OpenAIRequestMapper.swift
 //  SophonOpenAI
 //
 //  Maps provider-neutral messages onto the two wire formats, including the
@@ -9,19 +9,31 @@
 //  hoisted; a prior assistant turn is the model's own output, which the
 //  Responses API takes as `output_text`), so their media parts are dropped, and
 //  a message left with no parts is skipped (an empty `content` is a 400 on
-//  several providers).
+//  several providers). A plain-text document in a user turn goes out as its
+//  decoded text (Chat Completions `file` parts are PDF-oriented), and one that
+//  is not base64 of UTF-8 text is dropped with a warning. A request whose
+//  caller decodes JSON without a schema asks for JSON mode and says so in
+//  the prompt.
 //
 
 import Foundation
 import SophonCore
 
-enum OpenAIRequestBodies {
+/// Maps a request plan onto the body of either wire format.
+enum OpenAIRequestMapper {
     static let jsonObjectInstruction = "Respond only with a JSON object that matches this JSON schema:"
 
     static func body(for plan: OpenAIRequestPlan) throws -> OpenAIRequestBody {
+        var undecodableDocuments = 0
         let messages = try messagesForStructuredMode(plan)
-            .map { LLMMessage(parts: wireParts(of: $0), role: $0.role) }
+            .map { LLMMessage(parts: wireParts(of: $0, undecodableDocuments: &undecodableDocuments), role: $0.role) }
             .filter { !$0.parts.isEmpty }
+        if undecodableDocuments > 0 {
+            SophonLog.warning(
+                .openAI,
+                "\(plan.endpoint.displayName): dropped \(undecodableDocuments) plain-text document(s) that are not base64 of UTF-8 text"
+            )
+        }
         switch plan.endpoint.wireFormat {
         case .chatCompletions:
             return .chat(chatRequest(plan, messages: messages))
@@ -30,29 +42,60 @@ enum OpenAIRequestBodies {
         }
     }
 
-    /// Only a user turn carries media on either wire.
-    private static func wireParts(of message: LLMMessage) -> [LLMPart] {
+    /// Only a user turn carries media on either wire, and a plain-text
+    /// document there goes as its text; one that does not decode is dropped
+    /// and counted in `undecodableDocuments`.
+    private static func wireParts(of message: LLMMessage, undecodableDocuments: inout Int) -> [LLMPart] {
         switch message.role {
-        case .user, nil: message.parts
-        case .system, .assistant: message.parts.filter { !$0.isMedia }
+        case .user, nil:
+            message.parts.compactMap { part in
+                guard part.mimeType == "text/plain", case let .inlineData(_, data) = part else { return part }
+                guard let text = LLMPart.decodedPlainText(data) else {
+                    undecodableDocuments += 1
+                    return nil
+                }
+                return .text(text)
+            }
+        case .system, .assistant:
+            message.parts.filter { !$0.isMedia }
         }
     }
 
     // MARK: - Structured-output mode
 
     /// In `.jsonObject` mode the provider only guarantees valid JSON, so the
-    /// schema rides in the prompt: appended to the last user text part.
+    /// schema rides in the prompt: appended to the last user text part. JSON
+    /// mode without a schema needs the word "JSON" in the prompt (providers
+    /// reject it otherwise), so an instruction is appended when it is missing.
     private static func messagesForStructuredMode(_ plan: OpenAIRequestPlan) throws -> [LLMMessage] {
-        guard let schema = plan.schema, plan.endpoint.structuredOutputMode == .jsonObject else {
+        guard let schema = plan.schema else {
+            guard plan.expectsJSON, !mentionsJSON(plan) else { return plan.messages }
+            return appending("\n\n\(LLMMessage.jsonOnlyInstruction)", to: plan.messages)
+        }
+        guard plan.endpoint.structuredOutputMode == .jsonObject else {
             return plan.messages
         }
         // The schema is the only constraint on the model in this mode, so a
         // failure to spell it out must fail the request, not ship "{}".
-        guard let schemaJSON = try String(bytes: JSONEncoder().encode(schema.encoded(as: .jsonSchema)), encoding: .utf8) else {
+        // Sorted keys: the schema is part of the prompt, which must not change from one launch to the next.
+        guard let schemaJSON = try String(bytes: LLMHTTP.makeBodyEncoder().encode(schema.encoded(as: .jsonSchema)), encoding: .utf8) else {
             throw OpenAIError.invalidRequest("The response schema could not be rendered for the prompt.")
         }
-        let note = "\n\n\(jsonObjectInstruction)\n\(schemaJSON)"
-        var messages = plan.messages
+        return appending("\n\n\(jsonObjectInstruction)\n\(schemaJSON)", to: plan.messages)
+    }
+
+    /// Whether the provider will find the word where it looks for it. The
+    /// Responses API reads its input messages; system text leaves them for
+    /// `instructions`, so a mention there does not count.
+    private static func mentionsJSON(_ plan: OpenAIRequestPlan) -> Bool {
+        let read = plan.endpoint.wireFormat == .responses ? plan.messages.filter { $0.role != .system } : plan.messages
+        return read.mentionsJSON
+    }
+
+    /// `note` (led by a blank line) added to the last user text part, or sent
+    /// as a user turn of its own when there is none.
+    private static func appending(_ note: String, to messages: [LLMMessage]) -> [LLMMessage] {
+        var messages = messages
         if let index = messages.lastIndex(where: { $0.role == .user || $0.role == nil }) {
             let message = messages[index]
             var parts = message.parts
@@ -105,7 +148,7 @@ enum OpenAIRequestBodies {
     }
 
     private static func responseFormat(_ plan: OpenAIRequestPlan) -> OpenAIResponseFormat? {
-        guard let schema = plan.schema else { return nil }
+        guard let schema = plan.schema else { return plan.expectsJSON ? .jsonObject : nil }
         switch plan.endpoint.structuredOutputMode {
         case .jsonSchema: return .jsonSchema(schema.encoded(as: .jsonSchema))
         case .jsonObject: return .jsonObject
@@ -129,7 +172,8 @@ enum OpenAIRequestBodies {
             instructions: instructions.isEmpty ? nil : instructions,
             temperature: plan.temperature,
             maxOutputTokens: plan.maxOutputTokens,
-            textFormat: textFormat(plan)
+            textFormat: textFormat(plan),
+            store: plan.storesResponses
         )
     }
 
@@ -151,7 +195,7 @@ enum OpenAIRequestBodies {
     }
 
     private static func textFormat(_ plan: OpenAIRequestPlan) -> OpenAIResponsesTextFormat? {
-        guard let schema = plan.schema else { return nil }
+        guard let schema = plan.schema else { return plan.expectsJSON ? .jsonObject : nil }
         switch plan.endpoint.structuredOutputMode {
         case .jsonSchema: return .jsonSchema(schema.encoded(as: .jsonSchema))
         case .jsonObject: return .jsonObject
@@ -165,10 +209,6 @@ enum OpenAIRequestBodies {
     }
 
     private static func filename(for mimeType: String) -> String {
-        switch mimeType {
-        case "application/pdf": "document.pdf"
-        case "text/plain": "document.txt"
-        default: "attachment"
-        }
+        mimeType == "application/pdf" ? "document.pdf" : "attachment"
     }
 }

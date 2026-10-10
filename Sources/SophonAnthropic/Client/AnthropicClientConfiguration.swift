@@ -12,13 +12,20 @@
 import Foundation
 import SophonCore
 
-/// UserDefaults is documented thread-safe, hence the @unchecked conformance.
-public struct AnthropicClientConfiguration: @unchecked Sendable, LLMProviderConfiguration {
+/// Per-app configuration for `AnthropicAPIClient`: Keychain account, defaults
+/// keys, model roster, base URL, timeouts, and retry policy.
+public struct AnthropicClientConfiguration: Sendable, LLMProviderConfiguration {
+    /// Keychain account the API key is stored under (e.g. "com.example.anthropicAPIKey").
     public var keychainAccount: String
+    /// UserDefaults key of the user's feature toggle.
     public var enabledDefaultsKey: String
+    /// UserDefaults key of the selected model's storage key.
     public var modelDefaultsKey: String
+    /// UserDefaults key of a custom model ID.
     public var customModelDefaultsKey: String
-    public var defaults: UserDefaults
+    /// `UserDefaults` is documented thread-safe but not marked `Sendable`, so
+    /// this one property opts out of the check; the rest stay checked.
+    public nonisolated(unsafe) var defaults: UserDefaults
     /// Model for new installs with no stored selection. Defaults to
     /// `AnthropicModel.recommendedDefault`, so a Sophon update moves it.
     public var defaultModel: AnthropicModel
@@ -26,29 +33,34 @@ public struct AnthropicClientConfiguration: @unchecked Sendable, LLMProviderConf
     /// `availableModels`.
     public var fallbackModel: AnthropicModel
     /// The presets this app offers. Defaults to `AnthropicModel.current`. A
-    /// `defaultModel` or `fallbackModel` outside it resolves to the first
-    /// offered preset.
+    /// `defaultModel` or `fallbackModel` outside it resolves to an offered
+    /// preset (see `LLMModelStore`).
     public var availableModels: [AnthropicModel]
     /// Base URL of the API version; `messages` and `models` are appended.
     /// Normalized to exactly one trailing slash, so both `.../v1` and
     /// `.../v1/` work.
     public var apiBaseURL: String {
-        didSet { apiBaseURL = Self.normalized(baseURL: apiBaseURL) }
+        didSet { apiBaseURL = LLMHTTP.normalizedBaseURL(apiBaseURL) }
     }
 
+    /// The `anthropic-version` header.
     public var apiVersion: String
     /// Required by the Messages API: the output-token ceiling per request.
     public var maxOutputTokens: Int
-    /// Reasoning effort; nil leaves the model's default.
+    /// Reasoning effort; nil leaves the model's default. Sent only to models
+    /// that accept the level (`AnthropicModel.supportedEfforts`), so a
+    /// fallback to a model without effort still answers.
     public var effort: AnthropicEffort?
+    /// Headers added to every request, for example `anthropic-beta`.
+    public var extraHeaders: [String: String]
     /// Per-request inactivity timeout (seconds).
     public var requestTimeout: TimeInterval
     /// Overall ceiling for a single request including the upload (seconds).
     public var resourceTimeout: TimeInterval
+    /// How failed requests are retried unless a call names its own policy.
     public var retryPolicy: LLMRetryPolicy
     /// Cap on images per request; `encodeImages` drops extras with a warning log.
     public var maxImages: Int
-    public var logHandler: SophonLogHandler
 
     public init(
         keychainAccount: String,
@@ -63,11 +75,11 @@ public struct AnthropicClientConfiguration: @unchecked Sendable, LLMProviderConf
         apiVersion: String = "2023-06-01",
         maxOutputTokens: Int = 16000,
         effort: AnthropicEffort? = nil,
+        extraHeaders: [String: String] = [:],
         requestTimeout: TimeInterval = 120,
         resourceTimeout: TimeInterval = 180,
         retryPolicy: LLMRetryPolicy = .default,
-        maxImages: Int = 6,
-        logHandler: @escaping SophonLogHandler = SophonLog.defaultHandler
+        maxImages: Int = 6
     ) {
         self.keychainAccount = keychainAccount
         self.enabledDefaultsKey = enabledDefaultsKey
@@ -77,15 +89,15 @@ public struct AnthropicClientConfiguration: @unchecked Sendable, LLMProviderConf
         self.defaultModel = defaultModel
         self.fallbackModel = fallbackModel
         self.availableModels = availableModels
-        self.apiBaseURL = Self.normalized(baseURL: apiBaseURL)
+        self.apiBaseURL = LLMHTTP.normalizedBaseURL(apiBaseURL)
         self.apiVersion = apiVersion
         self.maxOutputTokens = maxOutputTokens
         self.effort = effort
+        self.extraHeaders = extraHeaders
         self.requestTimeout = requestTimeout
         self.resourceTimeout = resourceTimeout
         self.retryPolicy = retryPolicy
         self.maxImages = maxImages
-        self.logHandler = logHandler
     }
 
     /// The model store this configuration describes.
@@ -98,13 +110,5 @@ public struct AnthropicClientConfiguration: @unchecked Sendable, LLMProviderConf
             fallbackModel: fallbackModel,
             availableModels: availableModels
         )
-    }
-
-    private static func normalized(baseURL: String) -> String {
-        var base = baseURL.trimmingCharacters(in: .whitespacesAndNewlines)
-        while base.hasSuffix("/") {
-            base.removeLast()
-        }
-        return base + "/"
     }
 }

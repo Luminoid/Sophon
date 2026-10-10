@@ -4,24 +4,33 @@
 //
 //  A provider as the demo pages see it: the cross-provider client plus the few
 //  typed operations the settings page needs, captured as closures so the pages
-//  never depend on a catalog type.
+//  never depend on a catalog type. ExampleProviderState is the snapshot the
+//  screens render from; its Keychain part is cached in ExampleProviders.
 //
 
 import Foundation
+import SophonAnthropic
 import SophonCore
+import SophonGemini
 import SophonOpenAI
+import UIKit
 
 // MARK: - Model Option
 
 /// One row of a provider's model picker.
 struct ExampleModelOption {
+    /// Catalog dates are midnight UTC; format in UTC so western time zones do not show the day before.
+    private static let dayStyle = Date.FormatStyle(date: .abbreviated, time: .omitted, timeZone: .gmt)
+
     let title: String
     /// Catalog facts worth a glance before picking: context window, list
-    /// price, release date, and a lifecycle or free-tier marker.
+    /// price, release date, and the tier and lifecycle markers.
     let subtitle: String?
     let isSelected: Bool
     let select: @MainActor () -> Void
 
+    /// Display names carry no tier or lifecycle suffix, so both markers come
+    /// from the catalog's metadata.
     static func subtitle(for info: LLMModelInfo) -> String? {
         var parts: [String] = []
         if let contextWindow = info.contextWindow {
@@ -30,21 +39,29 @@ struct ExampleModelOption {
         if let pricing = info.pricing {
             let input = price(pricing.inputPerMillion, in: pricing.currency)
             let output = price(pricing.outputPerMillion, in: pricing.currency)
-            parts.append("\(input) / \(output) per 1M tokens")
+            // An introductory rate names its last day.
+            let validity = pricing.validThrough.map { " until \(day($0))" } ?? ""
+            parts.append("\(input) / \(output) per 1M tokens\(validity)")
         }
         if let releaseDate = info.releaseDate {
-            // Catalog dates are midnight UTC; format in UTC so western time zones do not show the day before.
-            parts.append(releaseDate.formatted(Date.FormatStyle(date: .abbreviated, time: .omitted, timeZone: .gmt)))
+            parts.append("released \(day(releaseDate))")
+        }
+        if info.tier == .free {
+            parts.append("free tier")
         }
         switch info.lifecycle {
         case .current:
-            if info.tier == .free { parts.append("free tier") }
+            break
         case .deprecated:
-            parts.append("deprecated")
+            parts.append(info.lifecycle.shutdownDate.map { "deprecated, served until \(day($0))" } ?? "deprecated")
         case .retired:
             parts.append("retired")
         }
         return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+
+    static func day(_ date: Date) -> String {
+        date.formatted(dayStyle)
     }
 
     /// 1_047_576 reads as "1M", 262_144 as "262K".
@@ -58,10 +75,13 @@ struct ExampleModelOption {
         return String(count)
     }
 
+    /// Currencies are an open set: the two the catalogs quote get their
+    /// symbol, any other its ISO 4217 code.
     private static func price(_ perMillion: Double, in currency: LLMCurrency) -> String {
         switch currency {
         case .usd: "$" + perMillion.formatted(.number.precision(.fractionLength(2 ... 3)))
         case .cny: "¥" + perMillion.formatted(.number.precision(.fractionLength(0 ... 3)))
+        default: "\(currency.rawValue) " + perMillion.formatted(.number.precision(.fractionLength(0 ... 3)))
         }
     }
 }
@@ -103,6 +123,114 @@ enum ExampleAccessGroup: CaseIterable {
     }
 }
 
+// MARK: - Provider State
+
+/// What a screen shows about a provider at one moment. Every key accessor on
+/// a configuration reads the Keychain again, so a row or a menu item that
+/// asked for each fact on its own would read it several times over. A screen
+/// takes one snapshot per provider per refresh (`ExampleProviders.state(of:)`,
+/// whose Keychain answer is cached) and renders from it.
+struct ExampleProviderState {
+    /// The Keychain's answer with the key left out: a snapshot outlives the
+    /// refresh that built it, and only the masked form is ever drawn from it.
+    enum Key: Equatable {
+        /// A key is stored; the value is its masked form ("••••cD3f").
+        case stored(masked: String)
+        /// Nothing is stored.
+        case missing
+        /// The Keychain refused the read, typically while the device is
+        /// locked; a key may well be stored.
+        case unreadable(OSStatus)
+
+        /// The key itself is only passed through: the masked form is all that is kept.
+        init(_ status: LLMAPIKeyStatus) {
+            self = switch status {
+            case let .stored(apiKey): .stored(masked: LLMAPIKeyStatus.maskedDisplay(of: apiKey))
+            case .missing: .missing
+            case let .inaccessible(status): .unreadable(status)
+            }
+        }
+
+        var isStored: Bool {
+            if case .stored = self { return true }
+            return false
+        }
+    }
+
+    let key: Key
+    let isEnabled: Bool
+    let modelName: String
+
+    /// Toggle on and a key stored: the demo pages can call the provider.
+    var isAvailable: Bool { isEnabled && key.isStored }
+
+    /// One line for a provider row: key state, the toggle when it is off, and the model in use.
+    var summary: String {
+        let key = switch key {
+        case .stored: "Key stored"
+        case .missing: "No key"
+        case .unreadable: "Key unreadable"
+        }
+        let toggle = isEnabled ? "" : " · switched off"
+        return "\(key)\(toggle) · \(modelName)"
+    }
+
+    /// What keeps the demo pages from calling the provider; nil when nothing does.
+    var setupNeed: String? {
+        switch key {
+        case .missing: "No key yet"
+        case .unreadable: "Key unreadable"
+        case .stored: isEnabled ? nil : "Switched off in Settings"
+        }
+    }
+
+    /// The key for a status readout, with the Keychain's status code when the read was refused.
+    var keyDescription: String {
+        switch key {
+        case let .stored(masked): masked
+        case .missing: "none"
+        case let .unreadable(status): "unreadable (Keychain status \(status))"
+        }
+    }
+}
+
+// MARK: - Provider Client
+
+/// What the descriptor reads off a concrete client. `LLMClient` is the
+/// cross-provider surface and carries neither the configuration nor the model
+/// store; the three client types carry both, under the same names.
+@MainActor
+protocol ExampleProviderClient: LLMClient {
+    associatedtype Model: LLMModelPreset
+    associatedtype Configuration: LLMProviderConfiguration
+
+    var configuration: Configuration { get }
+    var modelStore: LLMModelStore<Model> { get }
+    /// How the provider can be used without paying.
+    var freeAccess: LLMProviderFreeAccess { get }
+    /// Where the user gets an API key.
+    var keyHintURL: URL? { get }
+    /// Resizes and JPEG-encodes images into inline parts. It lives on the
+    /// concrete clients because the image cap comes from their configuration.
+    func encodeImages(_ images: [UIImage], maxDimension: CGFloat, quality: CGFloat) async throws -> [LLMPart]
+}
+
+extension ExampleProviderClient {
+    var freeAccess: LLMProviderFreeAccess { Model.freeAccess }
+    var keyHintURL: URL? { Model.keyHintURL }
+}
+
+extension GeminiAPIClient: ExampleProviderClient {}
+
+extension AnthropicAPIClient: ExampleProviderClient {}
+
+/// An endpoint states its own terms and key console, because the regions of
+/// one provider differ in both.
+extension OpenAICompatibleClient: ExampleProviderClient {
+    var freeAccess: LLMProviderFreeAccess { configuration.endpoint.freeAccess }
+    var keyHintURL: URL? { configuration.endpoint.keyHintURL }
+}
+
 // MARK: - Provider Descriptor
 
 @MainActor
@@ -113,51 +241,55 @@ struct ExampleProviderDescriptor {
     let client: any LLMClient
     let configuration: any LLMProviderConfiguration
     let freeAccess: LLMProviderFreeAccess
-    /// Where the user gets an API key (the catalog's `keyHintURL`), or empty when the provider publishes none.
-    let keyHint: String
+    /// Where the user gets an API key; nil when the provider publishes no page for it.
+    let keyHintURL: URL?
+    /// The day the catalog's presets were last checked against the provider's pages.
+    let catalogVerifiedOn: Date
     /// What `listModels` returns, for the Settings footnote.
     let listModelsNote: String
     let listModels: @MainActor () async throws -> [LLMRemoteModel]
+    /// The client's `encodeImages` at its default size and quality.
+    let encodeImages: @MainActor ([UIImage]) async throws -> [LLMPart]
     let modelOptions: () -> [ExampleModelOption]
     let selectCustomModel: (String) -> Void
     let currentModelName: () -> String
     let isCustomModelSelected: () -> Bool
+    /// Whether the model in use takes images, as far as the catalog knows; a custom ID counts as able.
+    let currentModelAcceptsImages: () -> Bool
 
     var accessGroup: ExampleAccessGroup { ExampleAccessGroup(freeAccess) }
 
-    /// Toggle on and a key stored: the demo pages can call it.
-    var isAvailable: Bool { configuration.isAvailable }
+    /// The provider's free-access terms, for the top of its settings page.
+    var accessDescription: String { freeAccess.note ?? ExampleAccessGroup.paid.footer }
 
-    /// One line for a provider row: key state, the toggle when it is off, and the model in use.
-    var statusSummary: String {
-        let key = switch configuration.apiKeyStatus() {
-        case .stored: "Key stored"
-        case .missing: "No key"
-        case .inaccessible: "Key unreadable"
-        }
-        let toggle = configuration.isEnabled ? "" : " · switched off"
-        return "\(key)\(toggle) · \(currentModelName())"
+    /// What a generation page says when the provider in use is not ready.
+    var setupHint: String { "Set up \(title) in Settings (API key and toggle), or pick another provider above." }
+
+    /// Whether the user has ever moved the feature toggle. Until then the
+    /// first saved key switches it on.
+    var hasStoredToggle: Bool {
+        configuration.defaults.object(forKey: configuration.enabledDefaultsKey) != nil
     }
 
     /// - Parameters:
-    ///   - keyHintURL: Overrides the catalog's `keyHintURL`; a region-specific endpoint may publish its own.
+    ///   - title: Defaults to the client's `providerDisplayName`; a region row names its region.
     ///   - listModels: Overrides the client's `listModels()`; OpenRouter lists only its free roster.
-    init<Model: LLMModelPreset>(
-        title: String,
-        client: any LLMClient,
-        configuration: any LLMProviderConfiguration,
-        store: LLMModelStore<Model>,
-        keyHintURL: URL? = nil,
+    init<Client: ExampleProviderClient>(
+        title: String? = nil,
+        client: Client,
         listModels: (@MainActor () async throws -> [LLMRemoteModel])? = nil,
         listModelsNote: String = Self.defaultListModelsNote
     ) {
-        self.title = title
+        let store = client.modelStore
+        self.title = title ?? client.providerDisplayName
         self.client = client
-        self.configuration = configuration
-        freeAccess = Model.freeAccess
-        keyHint = (keyHintURL ?? Model.keyHintURL)?.absoluteString ?? ""
+        configuration = client.configuration
+        freeAccess = client.freeAccess
+        keyHintURL = client.keyHintURL
+        catalogVerifiedOn = Client.Model.verifiedOn
         self.listModelsNote = listModelsNote
         self.listModels = listModels ?? { try await client.listModels() }
+        encodeImages = { try await client.encodeImages($0, maxDimension: LLMImageEncoder.maxImageDimension, quality: LLMImageEncoder.imageCompressionQuality) }
         modelOptions = {
             let current = store.current
             return store.availableModels.map { model in
@@ -166,28 +298,29 @@ struct ExampleProviderDescriptor {
                 }
             }
         }
-        selectCustomModel = { store.select(Model.custom($0)) }
+        selectCustomModel = { store.select(Client.Model.custom($0)) }
         currentModelName = { store.current.displayName }
         isCustomModelSelected = { store.current.isCustom }
+        currentModelAcceptsImages = { store.current.info.supportsImageInput }
     }
 
-    /// Descriptor for an OpenAI-compatible client, keyed by its endpoint. The
-    /// endpoint's key hint wins when it has one (region-specific consoles);
-    /// otherwise the catalog's default-endpoint hint applies.
-    init(
-        title: String,
-        client: OpenAICompatibleClient<some OpenAICompatibleModel>,
-        listModels: (@MainActor () async throws -> [LLMRemoteModel])? = nil,
-        listModelsNote: String = Self.defaultListModelsNote
-    ) {
-        self.init(
-            title: title,
-            client: client,
-            configuration: client.configuration,
-            store: client.modelStore,
-            keyHintURL: client.configuration.endpoint.keyHintURL,
-            listModels: listModels,
-            listModelsNote: listModelsNote
-        )
+    /// Asks the Keychain, every call. Screens go through
+    /// `ExampleProviders.state(of:)`, which keeps the answer until something changes it.
+    func readKey() -> ExampleProviderState.Key {
+        ExampleProviderState.Key(configuration.apiKeyStatus())
+    }
+
+    /// One line of a fetched-model listing: the ID, the display name when it
+    /// differs, and the token limits the listing states.
+    nonisolated static func listingLine(for model: LLMRemoteModel) -> String {
+        var line = model.id
+        if let name = model.displayName, name != model.id { line += "  (\(name))" }
+        switch (model.inputTokenLimit, model.outputTokenLimit) {
+        case let (input?, output?): line += "  \(input) in / \(output) out"
+        case let (input?, nil): line += "  \(input) in"
+        case let (nil, output?): line += "  \(output) out"
+        case (nil, nil): break
+        }
+        return line
     }
 }

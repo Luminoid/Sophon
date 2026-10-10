@@ -11,6 +11,7 @@
 import Foundation
 import SophonCore
 
+/// Which of OpenAI's two request shapes an endpoint speaks.
 public enum OpenAIWireFormat: Sendable, Equatable {
     /// `POST {baseURL}/responses`, OpenAI's current API.
     case responses
@@ -25,6 +26,7 @@ public enum OpenAIWireFormat: Sendable, Equatable {
     }
 }
 
+/// How an endpoint constrains a response to a schema.
 public enum OpenAIStructuredOutputMode: Sendable, Equatable {
     /// Strict `json_schema` response format: the provider enforces the schema.
     case jsonSchema
@@ -41,16 +43,18 @@ public enum OpenAIMaxTokensField: Sendable, Equatable {
     case maxTokens
 }
 
-public enum OpenAIEndpointRegion: String, Sendable, Equatable {
+/// The site of a provider that runs two.
+public enum OpenAIEndpointRegion: String, Sendable, Hashable, CaseIterable {
     case international
     case china
 }
 
+/// Where an OpenAI-compatible provider answers, and in which dialect.
 public struct OpenAIEndpoint: Sendable, Equatable {
     public var displayName: String
     /// Short identifier that derives the default UserDefaults keys
-    /// (`ai.<keyPrefix>Enabled` / `Model` / `CustomModel`) and log labels.
-    /// Must be unique per provider. Region variants of one provider share it
+    /// (`ai.<keyPrefix>Enabled` / `Model` / `CustomModel`). Must be unique
+    /// per provider. Region variants of one provider share it
     /// on purpose, so a stored model selection and the enabled toggle survive
     /// a region switch; their API keys do not, so give each region its own
     /// `keychainAccount` (the China and international consoles issue
@@ -65,6 +69,8 @@ public struct OpenAIEndpoint: Sendable, Equatable {
     public var authorizationValuePrefix: String
     /// Headers added to every request (provider-specific attribution, versions).
     public var extraHeaders: [String: String]
+    /// How this endpoint can be used without paying. The catalog's
+    /// `freeAccess` by default; a region whose terms differ states its own.
     public var freeAccess: LLMProviderFreeAccess
     /// Where the user gets an API key, for settings hints.
     public var keyHintURL: URL?

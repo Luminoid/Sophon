@@ -5,15 +5,19 @@
 //  Codable models for the Messages API request body (`POST /v1/messages`).
 //  Messages and parts are the provider-neutral `LLMMessage` / `LLMPart`;
 //  system-role messages are lifted into the top-level `system` field (text
-//  only: media in a system message is dropped), and messages with no parts
-//  are skipped (an empty content array is a 400).
+//  only: media in a system message is dropped), messages with no parts are
+//  skipped (an empty content array is a 400), and neighboring turns of one
+//  role are merged (two in a row are a 400 too). Turns that end on the
+//  assistant say why, so the client can refuse them for the models that
+//  reject a prefilled reply.
 //
 
 import Foundation
 import SophonCore
 
 /// Reasoning effort sent as `output_config.effort`; nil leaves the model's default.
-public enum AnthropicEffort: String, Sendable {
+/// Which levels a model accepts is in `AnthropicModel.supportedEfforts`.
+public enum AnthropicEffort: String, Sendable, Hashable, CaseIterable {
     case low
     case medium
     case high
@@ -28,6 +32,22 @@ struct AnthropicRequest: Encodable {
     let messages: [AnthropicMessage]
     let temperature: Double?
     let outputConfig: AnthropicOutputConfig?
+    /// Plain-text documents dropped from user turns because they are not
+    /// base64 of UTF-8 text (not encoded; the client warns about them).
+    var undecodableDocumentCount = 0
+    /// Why the turns end on an assistant turn, when they do (not encoded).
+    var trailingAssistantTurn: TrailingAssistantTurn?
+
+    /// Why a request would end on an assistant turn: a prefilled reply,
+    /// which Claude 4.6 and later reject with a 400.
+    enum TrailingAssistantTurn: Equatable {
+        /// The caller's last user turn had nothing to send (no parts, or only
+        /// plain-text documents that did not decode), so the assistant turn
+        /// before it is last.
+        case droppedUserTurn
+        /// The caller's conversation itself ends on an assistant turn.
+        case fromConversation
+    }
 
     func encode(to encoder: any Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
@@ -48,33 +68,78 @@ struct AnthropicRequest: Encodable {
     /// Maps neutral messages onto the wire: system parts become `system`, the
     /// rest alternate `user` / `assistant` with typed content blocks. Images
     /// and documents belong to user turns only, so an assistant turn keeps its
-    /// text and a turn left with no parts is skipped.
+    /// text and a turn left with no parts is skipped. The API rejects two
+    /// turns in a row from the same role, which skipping a turn can produce,
+    /// so neighbors of one role are merged into a single turn.
+    ///
+    /// `effort` is sent only when `supportedEfforts` lists it: a model that
+    /// does not take the level answers with a 400. With `expectsJSON` and no
+    /// schema, the last user turn is told to answer in JSON unless the
+    /// conversation already says so. A plain-text document that does not
+    /// decode is left out and counted in `undecodableDocumentCount` (user
+    /// turns only: an assistant turn's media is dropped anyway), and turns
+    /// that end on the assistant say why in `trailingAssistantTurn`.
     static func make(
         modelID: String,
         messages: [LLMMessage],
         maxTokens: Int,
         temperature: Double?,
         schema: LLMSchema?,
-        effort: AnthropicEffort?
+        effort: AnthropicEffort?,
+        supportedEfforts: Set<AnthropicEffort> = Set(AnthropicEffort.allCases),
+        expectsJSON: Bool = false
     ) -> Self {
         let system = messages.filter { $0.role == .system }.flatMap(\.parts).compactMap(\.text).joined(separator: "\n\n")
-        let turns = messages.filter { $0.role != .system }.compactMap { message -> AnthropicMessage? in
+        var turns: [AnthropicMessage] = []
+        var undecodableDocuments = 0
+        for message in messages where message.role != .system {
             let fromAssistant = message.role == .assistant
             let parts = fromAssistant ? message.parts.filter { !$0.isMedia } : message.parts
-            guard !parts.isEmpty else { return nil }
-            return AnthropicMessage(role: fromAssistant ? "assistant" : "user", content: parts.map(AnthropicContentBlock.init))
+            guard !parts.isEmpty else { continue }
+            let role = fromAssistant ? "assistant" : "user"
+            let blocks = parts.compactMap(AnthropicContentBlock.init)
+            undecodableDocuments += parts.count - blocks.count
+            guard !blocks.isEmpty else { continue }
+            if let last = turns.last, last.role == role {
+                turns[turns.count - 1] = AnthropicMessage(role: role, content: last.content + blocks)
+            } else {
+                turns.append(AnthropicMessage(role: role, content: blocks))
+            }
         }
-        let outputConfig: AnthropicOutputConfig? = (schema != nil || effort != nil)
-            ? AnthropicOutputConfig(format: schema?.encoded(as: .jsonSchema), effort: effort?.rawValue)
+        if expectsJSON, schema == nil, !messages.mentionsJSON {
+            turns = appending(LLMMessage.jsonOnlyInstruction, to: turns)
+        }
+        let sentEffort = effort.flatMap { supportedEfforts.contains($0) ? $0 : nil }
+        let outputConfig: AnthropicOutputConfig? = (schema != nil || sentEffort != nil)
+            ? AnthropicOutputConfig(format: schema?.encoded(as: .jsonSchema), effort: sentEffort?.rawValue)
             : nil
-        return Self(
+        var request = Self(
             model: modelID,
             maxTokens: maxTokens,
             system: system.isEmpty ? nil : system,
             messages: turns,
-            temperature: temperature,
+            // The Messages API takes 0...1; the neutral call surface allows more.
+            temperature: temperature.map { min(max($0, 0), 1) },
             outputConfig: outputConfig
         )
+        request.undecodableDocumentCount = undecodableDocuments
+        if turns.last?.role == "assistant" {
+            let callerEndsOnAssistant = messages.last { $0.role != .system }?.role == .assistant
+            request.trailingAssistantTurn = callerEndsOnAssistant ? .fromConversation : .droppedUserTurn
+        }
+        return request
+    }
+
+    /// `instruction` as a text block at the end of the last user turn, or as
+    /// a user turn of its own when the conversation ends on the assistant.
+    private static func appending(_ instruction: String, to turns: [AnthropicMessage]) -> [AnthropicMessage] {
+        var turns = turns
+        if let last = turns.last, last.role == "user" {
+            turns[turns.count - 1] = AnthropicMessage(role: "user", content: last.content + [.text(instruction)])
+        } else {
+            turns.append(AnthropicMessage(role: "user", content: [.text(instruction)]))
+        }
+        return turns
     }
 }
 
@@ -93,7 +158,9 @@ enum AnthropicContentBlock: Encodable {
     /// the API takes plain-text documents decoded, not base64.
     case textDocument(String)
 
-    init(_ part: LLMPart) {
+    /// nil for a plain-text document whose data is not base64 of UTF-8 text:
+    /// sending it empty would hand the model a document that says nothing.
+    init?(_ part: LLMPart) {
         switch part {
         case let .text(text):
             self = .text(text)
@@ -101,7 +168,7 @@ enum AnthropicContentBlock: Encodable {
             if mimeType.hasPrefix("image/") {
                 self = .image(mediaType: mimeType, data: data)
             } else if mimeType == "text/plain" {
-                let decoded = Data(base64Encoded: data).flatMap { String(data: $0, encoding: .utf8) } ?? ""
+                guard let decoded = LLMPart.decodedPlainText(data) else { return nil }
                 self = .textDocument(decoded)
             } else {
                 self = .document(mediaType: mimeType, data: data)

@@ -4,8 +4,8 @@
 //
 //  Tests for the retry-aware send layer through the shared mock transport:
 //  transient-error backoff, permanent-error short-circuit, 404 model fallback,
-//  the 413 re-encode, safety/truncation surfacing, and the difference between
-//  the .default and .minimal retry policies.
+//  the 413 re-encode, the free tier's daily cap, safety/truncation surfacing,
+//  and the difference between the .default and .minimal retry policies.
 //
 
 import Foundation
@@ -28,10 +28,11 @@ struct GeminiAPIClientRetryTests {
             maxDelay: 0.002,
             honorsRetryAfter: policy.honorsRetryAfter,
             usesJitter: policy.usesJitter,
-            retriesWithFallbackModelOn404: policy.retriesWithFallbackModelOn404,
-            downscalesImagesOnRetry: policy.downscalesImagesOnRetry
+            retriesWithFallbackModelWhenRetired: policy.retriesWithFallbackModelWhenRetired,
+            downscalesImagesOnRetry: policy.downscalesImagesOnRetry,
+            stopsWhenServerDelayExceedsMaxDelay: policy.stopsWhenServerDelayExceedsMaxDelay
         )
-        let configuration = TestSupport.makeConfiguration(defaults: defaults, retryPolicy: fast)
+        let configuration = GeminiTestSupport.makeConfiguration(defaults: defaults, retryPolicy: fast)
         return GeminiAPIClient(configuration: configuration, session: LLMMockURLProtocol.makeSession())
     }
 
@@ -118,6 +119,63 @@ struct GeminiAPIClientRetryTests {
             Issue.record("Expected requestTooLarge, got \(String(describing: caught))")
             return
         }
+        #expect(LLMMockURLProtocol.requestCount(for: Self.host) == 2)
+    }
+
+    // MARK: - Daily Quota
+
+    /// A 429 naming one free-tier quota, with the short `RetryInfo` delay Gemini
+    /// sends beside it (the publicly reported shape, not a live capture; the
+    /// full body is in `GeminiWireEdgeTests`).
+    private static func quotaBody(quotaID: String) -> String {
+        #"""
+        {"error":{"code":429,"message":"You exceeded your current quota.","status":"RESOURCE_EXHAUSTED","details":[
+        {"@type":"type.googleapis.com/google.rpc.QuotaFailure","violations":[{"quotaId":"\#(quotaID)","quotaValue":"50"}]},
+        {"@type":"type.googleapis.com/google.rpc.RetryInfo","retryDelay":"18s"}]}}
+        """#
+    }
+
+    /// Clamps the server's 18 s to the test's `maxDelay` and retries, so only
+    /// the error's classification can stop the second request.
+    private static let clampingPolicy = GeminiRetryPolicy(stopsWhenServerDelayExceedsMaxDelay: false)
+
+    @Test
+    func `A spent daily quota is not retried`() async throws {
+        LLMMockURLProtocol.reset(host: Self.host)
+        LLMMockURLProtocol.setStubs(
+            [Self.stub(429, json: Self.quotaBody(quotaID: "GenerateRequestsPerDayPerProjectPerModel-FreeTier")), Self.stub(200, json: Self.validPlainTextBody)],
+            for: Self.host
+        )
+        let client = makeClient(policy: Self.clampingPolicy)
+
+        var caught: GeminiError?
+        do {
+            _ = try await client.sendPlainText(label: "test") { _ in try Self.simpleRequest() }
+        } catch let error as GeminiError {
+            caught = error
+        }
+
+        guard let caught, case let .dailyQuotaExceeded(detail) = caught else {
+            Issue.record("Expected dailyQuotaExceeded, got \(String(describing: caught))")
+            return
+        }
+        #expect(detail.retryAfter == nil)
+        #expect(caught.kind == .insufficientQuota)
+        #expect(LLMMockURLProtocol.requestCount(for: Self.host) == 1)
+    }
+
+    @Test
+    func `A spent per-minute quota is retried under the same policy`() async throws {
+        LLMMockURLProtocol.reset(host: Self.host)
+        LLMMockURLProtocol.setStubs(
+            [Self.stub(429, json: Self.quotaBody(quotaID: "GenerateRequestsPerMinutePerProjectPerModel-FreeTier")), Self.stub(200, json: Self.validPlainTextBody)],
+            for: Self.host
+        )
+        let client = makeClient(policy: Self.clampingPolicy)
+
+        let result = try await client.sendPlainText(label: "test") { _ in try Self.simpleRequest() }
+
+        #expect(result == "hello")
         #expect(LLMMockURLProtocol.requestCount(for: Self.host) == 2)
     }
 

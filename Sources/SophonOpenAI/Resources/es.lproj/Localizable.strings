@@ -3,11 +3,12 @@
 //  SophonOpenAI
 //
 
-"openai.error.apiKeyMissing" = "Clave API de %@ no configurada. Agréguela en Ajustes.";
+"openai.error.apiKeyMissing" = "La clave de API de %@ no está configurada. Agréguela en Ajustes.";
 "openai.error.contentBlocked" = "La IA no pudo procesar este contenido.";
 "openai.error.insufficientQuota" = "La cuenta de la API no tiene crédito restante. Revise la facturación con el proveedor.";
-"openai.error.invalidAPIKey" = "Clave API de %@ inválida. Verifique su clave en Ajustes.";
-"openai.error.invalidEndpoint" = "El endpoint de API configurado no es válido.";
-"openai.error.invalidRequest" = "El proveedor rechazó la solicitud.";
-"openai.error.modelRetired" = "El modelo seleccionado ya no está disponible. Restablecido al predeterminado. Inténtelo de nuevo.";
-"openai.error.serverError" = "Error del servidor de IA";
+"openai.error.invalidAPIKey" = "La clave de API de %@ no es válida. Verifique su clave en Ajustes.";
+"openai.error.invalidEndpoint" = "El endpoint de API configurado no es válido (%@).";
+"openai.error.invalidRequest" = "El proveedor rechazó la solicitud (%@).";
+"openai.error.modelRetired" = "El modelo seleccionado ya no está disponible (%@). Se cambió a un modelo alternativo. Inténtelo de nuevo.";
+"openai.error.pinnedModelRetired" = "El modelo solicitado ya no está disponible (%@). El modelo seleccionado no se cambió.";
+"openai.error.serverError" = "Error del servidor de IA (%d)";

@@ -4,8 +4,8 @@
 //
 //  A custom `OpenAIEndpoint` exercising the knobs no preset sets: extra
 //  headers, a non-Bearer auth header, `max_completion_tokens` on Chat
-//  Completions; plus the message edge cases (empty messages skipped, a
-//  schema that cannot be rendered fails the request).
+//  Completions, a base URL that is no endpoint; plus the message edge case
+//  (empty messages skipped).
 //
 
 import Foundation
@@ -30,7 +30,7 @@ struct OpenAIEndpointKnobsTests {
 
     private func makeClient() -> OpenAIAPIClient {
         OpenAIAPIClient(configuration: OpenAIClientConfiguration(
-            keychainAccount: "com.sophon.tests.gateway", endpoint: Self.gateway, defaults: LLMTestSupport.makeDefaults(), logHandler: { _, _ in }
+            keychainAccount: "com.sophon.tests.gateway", endpoint: Self.gateway, defaults: LLMTestSupport.makeDefaults()
         ))
     }
 
@@ -45,6 +45,26 @@ struct OpenAIEndpointKnobsTests {
         let json = try #require(LLMTestSupport.jsonObject(request.httpBody))
         #expect(json["max_completion_tokens"] as? Int == 16000)
         #expect(json["max_tokens"] == nil)
+    }
+
+    @Test
+    func `Extra headers never replace the key or the content type, in any letter case`() throws {
+        let endpoint = try OpenAIEndpoint(
+            displayName: "Gateway",
+            keyPrefix: "gateway",
+            baseURL: #require(URL(string: "https://gateway.example.com/openai/v1")),
+            wireFormat: .chatCompletions,
+            structuredOutputMode: .jsonSchema,
+            extraHeaders: ["authorization": "Bearer FROM-EXTRA-HEADERS", "content-type": "text/plain", "X-Gateway-Version": "2"]
+        )
+        let client = OpenAIAPIClient(configuration: OpenAIClientConfiguration(
+            keychainAccount: "com.sophon.tests.gateway", endpoint: endpoint, defaults: LLMTestSupport.makeDefaults()
+        ))
+        let request = try client.buildRequest(promptText: "P", apiKey: "REAL-KEY")
+
+        #expect(request.value(forHTTPHeaderField: "Authorization") == "Bearer REAL-KEY")
+        #expect(request.value(forHTTPHeaderField: "Content-Type") == "application/json")
+        #expect(request.value(forHTTPHeaderField: "X-Gateway-Version") == "2")
     }
 
     @Test
@@ -66,9 +86,23 @@ struct OpenAIEndpointKnobsTests {
         let chatMessages = try #require(LLMTestSupport.jsonObject(chat.httpBody)?["messages"] as? [[String: Any]])
         #expect(chatMessages.map { $0["role"] as? String } == ["system", "user"])
 
-        let responses = OpenAIAPIClient(configuration: OpenAIClientConfiguration(keychainAccount: "com.sophon.tests.openAI", defaults: LLMTestSupport.makeDefaults(), logHandler: { _, _ in }))
+        let responses = OpenAIAPIClient(configuration: OpenAIClientConfiguration(keychainAccount: "com.sophon.tests.openAI", defaults: LLMTestSupport.makeDefaults()))
         let request = try responses.buildMultiTurnRequest(contents: contents, apiKey: "k")
         let input = try #require(LLMTestSupport.jsonObject(request.httpBody)?["input"] as? [[String: Any]])
         #expect(input.count == 1)
+    }
+
+    @Test(arguments: ["/openai/v1", "ftp://gateway.example.com/v1", "gateway.example.com/v1"])
+    func `A base URL that is no endpoint fails the request as invalidEndpoint`(baseURL: String) throws {
+        let endpoint = try OpenAIEndpoint(displayName: "Broken", keyPrefix: "broken", baseURL: #require(URL(string: baseURL)))
+        let client = OpenAIAPIClient(configuration: OpenAIClientConfiguration(
+            keychainAccount: "com.sophon.tests.broken", endpoint: endpoint, defaults: LLMTestSupport.makeDefaults()
+        ))
+        do {
+            _ = try client.buildRequest(promptText: "P", apiKey: "k")
+            Issue.record("Expected invalidEndpoint for \(baseURL)")
+        } catch OpenAIError.invalidEndpoint {
+            // expected
+        }
     }
 }

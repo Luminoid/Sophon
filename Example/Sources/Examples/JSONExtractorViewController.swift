@@ -24,8 +24,10 @@ final class JSONExtractorViewController: ExamplePageViewController {
 
     // MARK: - Properties
 
-    private lazy var inputTextView = makeInputTextView(text: Self.sampleText)
-    private lazy var resultTextView = makeResultTextView()
+    private lazy var inputTextView = ExampleControls.makeInputTextView(text: Self.sampleText, label: "LLM output")
+
+    override var primaryActionTitle: String? { "Extract" }
+    override var resultAccessibilityLabel: String { "Extracted JSON" }
 
     // MARK: - Lifecycle
 
@@ -34,7 +36,7 @@ final class JSONExtractorViewController: ExamplePageViewController {
 
         addSectionHeader("LLM Output")
         stackView.addArrangedSubview(inputTextView)
-        stackView.addArrangedSubview(makeActionButton("Extract") { [weak self] in self?.extract() })
+        stackView.addArrangedSubview(ExampleControls.makeActionButton("Extract") { [weak self] in self?.extract() })
 
         addSectionHeader("Extracted JSON")
         stackView.addArrangedSubview(resultTextView)
@@ -46,14 +48,30 @@ final class JSONExtractorViewController: ExamplePageViewController {
 
     // MARK: - Actions
 
+    override func performPrimaryAction() {
+        extract()
+    }
+
     private func extract() {
-        var json = LLMJSONExtractor.extractJSON(from: inputTextView.text)
+        // The result sits under the keyboard.
+        dismissKeyboard()
+        let text = (inputTextView.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else {
+            showResult("Paste some LLM output to extract JSON from.")
+            return
+        }
+        var json = LLMJSONExtractor.extractJSON(from: text)
         var repairApplied = false
         if !parses(json), let repaired = LLMJSONExtractor.repairTruncatedJSON(json) {
             json = repaired
             repairApplied = true
         }
-        resultTextView.text = json + "\n\nTruncation repair applied: \(repairApplied ? "yes" : "no")\nParses as JSON: \(parses(json) ? "yes" : "no")"
+        let isValid = parses(json)
+        showResult(
+            json + "\n\nTruncation repair applied: \(repairApplied ? "yes" : "no")\nParses as JSON: \(isValid ? "yes" : "no")",
+            isError: !isValid,
+            announcement: isValid ? "Extracted JSON that parses." : "The extracted text does not parse as JSON."
+        )
     }
 
     // MARK: - Helpers

@@ -62,6 +62,41 @@ struct LLMDecodingTests {
         #expect(LLMDecoding.stringArray(from: container, key: .methods) == nil)
     }
 
+    @Test(arguments: [
+        #"{"methods": ["division", null, "cuttings"]}"#,
+        #"{"methods": ["division", 3, "cuttings"]}"#,
+        #"{"methods": [null, "division", {"nested": true}, "cuttings", [1]]}"#,
+    ])
+    func `stringArray keeps the strings when other elements are not strings`(json: String) throws {
+        let container = try decodeContainer(from: Data(json.utf8))
+        #expect(LLMDecoding.stringArray(from: container, key: .methods) == ["division", "cuttings"])
+    }
+
+    @Test
+    func `stringArray is nil for a JSON null or a missing key`() throws {
+        let null = try decodeContainer(from: Data(#"{"methods": null}"#.utf8))
+        #expect(LLMDecoding.stringArray(from: null, key: .methods) == nil)
+        let missing = try decodeContainer(from: Data(#"{"name": "x"}"#.utf8))
+        #expect(LLMDecoding.stringArray(from: missing, key: .methods) == nil)
+    }
+
+    // MARK: - Whitespace
+
+    @Test
+    func `Numbers in strings parse with whitespace around them`() throws {
+        let container = try decodeContainer(from: Data(#"{"interval": " 7\n", "cost": " $4.50 ", "confidence": "85 %"}"#.utf8))
+        #expect(LLMDecoding.int(from: container, key: .interval) == 7)
+        #expect(LLMDecoding.double(from: container, key: .cost) == 4.5)
+        #expect(LLMDecoding.confidence(from: container, key: .confidence) == 0.85)
+    }
+
+    @Test
+    func `A string of whitespace and newlines counts as a null literal`() {
+        #expect(LLMDecoding.isNullLiteral("\n"))
+        #expect(LLMDecoding.isNullLiteral(" null\n"))
+        #expect(!LLMDecoding.isNullLiteral("fern"))
+    }
+
     // MARK: - Int
 
     @Test

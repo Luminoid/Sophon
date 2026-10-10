@@ -5,8 +5,11 @@
 
 "gemini.error.apiKeyMissing" = "Gemini API key not set. Add it in Settings.";
 "gemini.error.contentBlocked" = "Gemini couldn't analyze this content.";
+"gemini.error.dailyQuotaExceeded" = "This API key's project has reached today's Gemini request limit for this model. The limit resets at midnight Pacific time; setting up billing raises it.";
 "gemini.error.invalidAPIKey" = "Invalid Gemini API key. Check your key in Settings.";
-"gemini.error.invalidModelID" = "The selected Gemini model ID is invalid. Check the model selection in Settings.";
-"gemini.error.invalidRequest" = "Gemini rejected the request.";
-"gemini.error.modelRetired" = "The selected Gemini model is no longer available. Reset to default. Please try again.";
-"gemini.error.serverError" = "Gemini server error";
+"gemini.error.invalidEndpoint" = "The configured Gemini API endpoint is invalid (%@).";
+"gemini.error.invalidModelID" = "The selected Gemini model ID is invalid (%@). Check the model selection in Settings.";
+"gemini.error.invalidRequest" = "Gemini rejected the request (%@).";
+"gemini.error.modelRetired" = "The selected Gemini model is no longer available (%@). Switched to a fallback model. Please try again.";
+"gemini.error.pinnedModelRetired" = "The requested Gemini model is no longer available (%@). Your selected model was not changed.";
+"gemini.error.serverError" = "Gemini server error (%d)";

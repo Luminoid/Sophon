@@ -7,7 +7,11 @@
 "llm.error.emptyInput" = "Ingrese texto primero.";
 "llm.error.imageEncodingFailed" = "Error al codificar la imagen.";
 "llm.error.invalidResponse" = "No se pudo analizar la respuesta de la IA. Inténtelo de nuevo.";
-"llm.error.networkError" = "Error de red";
-"llm.error.rateLimited" = "Demasiadas solicitudes. Espere e intente de nuevo.";
+"llm.error.keychainEmptyValue" = "La clave de API está vacía.";
+"llm.error.keychainLoadFailed" = "No se pudo leer la clave de API del llavero (estado %d).";
+"llm.error.keychainSaveFailed" = "No se pudo guardar la clave de API en el llavero (estado %d).";
+"llm.error.networkErrorDetail" = "Error de red (%@)";
+"llm.error.rateLimited" = "Demasiadas solicitudes. Espere e inténtelo de nuevo.";
+"llm.error.rateLimitedRetryAfter" = "Demasiadas solicitudes. Inténtelo de nuevo en %@.";
 "llm.error.requestTooLarge" = "La solicitud es demasiado grande. Pruebe con menos imágenes o más pequeñas.";
 "llm.error.responseTruncated" = "La respuesta fue demasiado larga para completarse. Inténtelo de nuevo.";

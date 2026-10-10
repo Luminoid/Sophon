@@ -2,7 +2,7 @@
 //  AnthropicImageEncoder.swift
 //  SophonAnthropic
 //
-//  UIImage → base64 image blocks for multimodal requests: the shared
+//  UIImage → base64 inline parts for multimodal requests: the shared
 //  `LLMImageEncoder` behind the client's `maxImages` cap and error type.
 //  UIKit-gated so the Foundation-only surface still builds on macOS hosts.
 //
@@ -13,6 +13,7 @@
     import UIKit
 
     public extension AnthropicAPIClient {
+        /// Resize and JPEG-encode images into inline parts, at most `maxImages` of them.
         func encodeImages(
             _ images: [UIImage],
             maxDimension: CGFloat = LLMImageEncoder.maxImageDimension,
@@ -28,12 +29,15 @@
         }
 
         private func encodeImages(_ images: [UIImage], variant: LLMRequestVariant?, maxDimension: CGFloat, quality: CGFloat) async throws -> [LLMPart] {
-            let capped = LLMImageEncoder.capped(images, maxImages: configuration.maxImages, log: log)
-            do {
-                return try await LLMImageEncoder.encode(capped, variant: variant, maxDimension: maxDimension, quality: quality)
-            } catch is LLMImageEncodingError {
-                throw AnthropicError.imageEncodingFailed
-            }
+            try await LLMImageEncoder.encode(
+                images,
+                maxImages: configuration.maxImages,
+                variant: variant,
+                maxDimension: maxDimension,
+                quality: quality,
+                category: .anthropic,
+                encodingFailed: { AnthropicError.imageEncodingFailed }
+            )
         }
     }
 #endif

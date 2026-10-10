@@ -21,16 +21,16 @@ struct OpenAIRequestTests {
 
     private func makeGroq(appName: String? = nil, appURL: URL? = nil) -> GroqAPIClient {
         GroqAPIClient(configuration: GroqClientConfiguration(
-            keychainAccount: "com.sophon.tests.groq", defaults: LLMTestSupport.makeDefaults(), appName: appName, appURL: appURL, logHandler: { _, _ in }
+            keychainAccount: "com.sophon.tests.groq", defaults: LLMTestSupport.makeDefaults(), appName: appName, appURL: appURL
         ))
     }
 
     private func makeOpenAI() -> OpenAIAPIClient {
-        OpenAIAPIClient(configuration: OpenAIClientConfiguration(keychainAccount: "com.sophon.tests.openAI", defaults: LLMTestSupport.makeDefaults(), logHandler: { _, _ in }))
+        OpenAIAPIClient(configuration: OpenAIClientConfiguration(keychainAccount: "com.sophon.tests.openAI", defaults: LLMTestSupport.makeDefaults()))
     }
 
     private func makeDeepSeek() -> DeepSeekAPIClient {
-        DeepSeekAPIClient(configuration: DeepSeekClientConfiguration(keychainAccount: "com.sophon.tests.deepSeek", defaults: LLMTestSupport.makeDefaults(), logHandler: { _, _ in }))
+        DeepSeekAPIClient(configuration: DeepSeekClientConfiguration(keychainAccount: "com.sophon.tests.deepSeek", defaults: LLMTestSupport.makeDefaults()))
     }
 
     private func body(_ request: URLRequest) throws -> [String: Any] {
@@ -56,7 +56,7 @@ struct OpenAIRequestTests {
         #expect(json["temperature"] as? Double == 0.1)
 
         let messages = try #require(json["messages"] as? [[String: Any]])
-        #expect(messages.count == 1)
+        try #require(messages.count == 1)
         #expect(messages[0]["role"] as? String == "user")
         let content = try #require(messages[0]["content"] as? [[String: Any]])
         #expect(content.first?["type"] as? String == "file")
@@ -78,13 +78,13 @@ struct OpenAIRequestTests {
         let contents = [
             LLMMessage(parts: [.text("system rules")], role: .system),
             LLMMessage(parts: [.inlineData(mimeType: "image/jpeg", data: "QUJD"), .text("what is this?")], role: .user),
-            LLMMessage(parts: [.text("a plant")], role: "model"),
+            LLMMessage(parts: [.text("a plant")], role: .assistant),
         ]
         let request = try makeGroq().buildMultiTurnRequest(contents: contents, apiKey: "k")
         let json = try body(request)
         let messages = try #require(json["messages"] as? [[String: Any]])
 
-        #expect(messages.map { $0["role"] as? String } == ["system", "user", "assistant"])
+        try #require(messages.map { $0["role"] as? String } == ["system", "user", "assistant"])
         #expect(messages[0]["content"] as? String == "system rules")
         let userContent = try #require(messages[1]["content"] as? [[String: Any]])
         #expect(userContent.first?["type"] as? String == "image_url")
@@ -106,7 +106,7 @@ struct OpenAIRequestTests {
         let request = try makeGroq().buildMultiTurnRequest(contents: contents, apiKey: "k")
         let messages = try #require(body(request)["messages"] as? [[String: Any]])
 
-        #expect(messages.map { $0["role"] as? String } == ["system", "user", "assistant", "user"])
+        try #require(messages.map { $0["role"] as? String } == ["system", "user", "assistant", "user"])
         #expect(messages[0]["content"] as? String == "be brief")
         #expect((messages[1]["content"] as? [[String: Any]])?.count == 2, "the user turn keeps its image")
         #expect(messages[2]["content"] as? String == "a plant")
@@ -119,10 +119,71 @@ struct OpenAIRequestTests {
 
         #expect((json["response_format"] as? [String: Any])?["type"] as? String == "json_object")
         let messages = try #require(json["messages"] as? [[String: Any]])
-        let text = try #require(messages[0]["content"] as? String)
+        let text = try #require(messages.first?["content"] as? String)
         #expect(text.hasPrefix("Extract"))
         #expect(text.contains("JSON schema"))
         #expect(text.contains("\"additionalProperties\""))
+    }
+
+    /// The schema is part of the prompt here, so a key order that changed per
+    /// launch would change the prompt, and defeat prompt caching with it.
+    @Test
+    func `json_object mode spells the schema out the same way every time, properties in alphabetical order`() throws {
+        let wide = LLMSchema.object(
+            properties: ["zeta": .string(), "alpha": .number(), "mid": .boolean(), "beta": .string(), "omega": .integer()],
+            required: ["zeta", "alpha"]
+        )
+        let client = makeDeepSeek()
+        let bodies = try (0 ..< 20).map { _ in try #require(client.buildRequest(promptText: "Extract", apiKey: "k", responseSchema: wide).httpBody) }
+        #expect(Set(bodies).count == 1, "the same request encodes to the same bytes")
+
+        let messages = try #require(LLMTestSupport.jsonObject(bodies[0])?["messages"] as? [[String: Any]])
+        let text = try #require(messages.first?["content"] as? String)
+        let names = ["alpha", "beta", "mid", "omega", "zeta"].compactMap { text.range(of: "\"\($0)\":")?.lowerBound }
+        try #require(names.count == 5)
+        #expect(names == names.sorted())
+    }
+
+    // MARK: - Plain-Text Documents
+
+    @Test
+    func `A plain-text document goes out as its text on Chat Completions`() throws {
+        let encoded = Data("Hello, document".utf8).base64EncodedString()
+        let request = try makeGroq().buildRequest(parts: [.inlineData(mimeType: "text/plain", data: encoded)], promptText: "Summarize", apiKey: "k")
+
+        let json = try body(request)
+        let messages = try #require(json["messages"] as? [[String: Any]])
+        #expect(messages.first?["content"] as? String == "Hello, document\n\nSummarize", "a text-only message is a plain string")
+    }
+
+    @Test
+    func `A plain-text document goes out as input_text on the Responses API`() throws {
+        let encoded = Data("Hello, document".utf8).base64EncodedString()
+        let request = try makeOpenAI().buildRequest(
+            parts: [.inlineData(mimeType: "image/png", data: "QUJD"), .inlineData(mimeType: "text/plain", data: encoded)],
+            promptText: "Summarize",
+            apiKey: "k"
+        )
+
+        let json = try body(request)
+        let input = try #require(json["input"] as? [[String: Any]])
+        let content = try #require(input.first?["content"] as? [[String: Any]])
+        #expect(content.map { $0["type"] as? String } == ["input_image", "input_text", "input_text"])
+        #expect(content.compactMap { $0["text"] as? String } == ["Hello, document", "Summarize"])
+    }
+
+    @Test(arguments: ["not base64 at all!", "//79/w=="])
+    func `A plain-text document that cannot be read as text is dropped, with a warning`(data: String) throws {
+        // The second is valid base64 of bytes that are not UTF-8.
+        let recorder = LLMLogRecorder()
+        let request = try recorder.record {
+            try makeGroq().buildRequest(parts: [.inlineData(mimeType: "text/plain", data: data)], promptText: "Summarize", apiKey: "k")
+        }
+
+        let json = try body(request)
+        let messages = try #require(json["messages"] as? [[String: Any]])
+        #expect(messages.first?["content"] as? String == "Summarize", "an empty document would tell the model there was one")
+        #expect(recorder.messages(at: .warning) == ["Groq: dropped 1 plain-text document(s) that are not base64 of UTF-8 text"])
     }
 
     // MARK: - Responses API
@@ -142,7 +203,8 @@ struct OpenAIRequestTests {
         #expect(json["max_output_tokens"] as? Int == 16000)
         #expect(json["temperature"] == nil, "reasoning models reject sampling parameters")
         let input = try #require(json["input"] as? [[String: Any]])
-        #expect(input.count == 1)
+        try #require(input.count == 1)
+        #expect(json["store"] as? Bool == false, "nothing is kept on OpenAI's side unless the app asks")
         let content = try #require(input[0]["content"] as? [[String: Any]])
         #expect(content.first?["type"] as? String == "input_image")
         #expect(content.first?["image_url"] as? String == "data:image/png;base64,QUJD")
@@ -163,7 +225,7 @@ struct OpenAIRequestTests {
         let request = try makeOpenAI().buildMultiTurnRequest(contents: contents, apiKey: "k")
         let input = try #require(body(request)["input"] as? [[String: Any]])
 
-        #expect(input.map { $0["role"] as? String } == ["user", "assistant", "user"])
+        try #require(input.map { $0["role"] as? String } == ["user", "assistant", "user"])
         let assistant = try #require(input[1]["content"] as? [[String: Any]])
         #expect(assistant.count == 1, "the Responses API has no media part for an assistant turn")
         #expect(assistant.first?["type"] as? String == "output_text")
@@ -185,6 +247,69 @@ struct OpenAIRequestTests {
         #expect(unknown["temperature"] == nil, "custom IDs skip sampling parameters")
     }
 
+    @Test
+    func `Chat Completions omits temperature for a custom ID and for the OpenRouter routers`() throws {
+        let groq = makeGroq()
+        #expect(try body(groq.buildRequest(promptText: "P", apiKey: "k", temperature: 0.5))["temperature"] as? Double == 0.5)
+        #expect(try body(groq.buildRequest(promptText: "P", apiKey: "k", modelID: "some/new-model", temperature: 0.5))["temperature"] == nil)
+
+        let router = OpenRouterAPIClient(configuration: OpenRouterClientConfiguration(keychainAccount: "com.sophon.tests.openRouter", defaults: LLMTestSupport.makeDefaults()))
+        for modelID in ["openrouter/auto", "openrouter/free"] {
+            #expect(try body(router.buildRequest(promptText: "P", apiKey: "k", modelID: modelID, temperature: 0.5))["temperature"] == nil, "\(modelID) may route to a model that rejects it")
+        }
+    }
+
+    @Test
+    func `The Responses API keeps a response only when the configuration says so`() throws {
+        let keeping = OpenAIAPIClient(configuration: OpenAIClientConfiguration(
+            keychainAccount: "com.sophon.tests.openAI", defaults: LLMTestSupport.makeDefaults(), storesResponses: true
+        ))
+        #expect(try body(keeping.buildRequest(promptText: "P", apiKey: "k"))["store"] as? Bool == true)
+        #expect(try body(makeOpenAI().buildRequest(promptText: "P", apiKey: "k"))["store"] as? Bool == false)
+        #expect(try body(makeGroq().buildRequest(promptText: "P", apiKey: "k"))["store"] == nil, "Chat Completions has no such field to send")
+    }
+
+    // MARK: - json_object Edge Cases
+
+    @Test
+    func `json_object mode adds the schema as a text part when the user turn has only media`() throws {
+        let contents = [LLMMessage(parts: [.inlineData(mimeType: "image/png", data: "QUJD")], role: .user)]
+        let json = try body(makeDeepSeek().buildMultiTurnRequest(contents: contents, apiKey: "k", responseSchema: schema))
+
+        let messages = try #require(json["messages"] as? [[String: Any]])
+        try #require(messages.count == 1)
+        let content = try #require(messages[0]["content"] as? [[String: Any]])
+        try #require(content.count == 2)
+        #expect(content[0]["type"] as? String == "image_url")
+        let text = try #require(content[1]["text"] as? String)
+        #expect(text.hasPrefix("Respond only with a JSON object that matches this JSON schema:"))
+    }
+
+    @Test
+    func `json_object mode sends the schema as a user turn when there is none`() throws {
+        let contents = [LLMMessage(parts: [.text("be brief")], role: .system)]
+        let json = try body(makeDeepSeek().buildMultiTurnRequest(contents: contents, apiKey: "k", responseSchema: schema))
+
+        let messages = try #require(json["messages"] as? [[String: Any]])
+        try #require(messages.map { $0["role"] as? String } == ["system", "user"])
+        #expect((messages[1]["content"] as? String)?.contains("\"additionalProperties\"") == true)
+    }
+
+    @Test
+    func `The schema goes to the last user turn, not an earlier one`() throws {
+        let contents = [
+            LLMMessage(parts: [.text("first")], role: .user),
+            LLMMessage(parts: [.text("reply")], role: .assistant),
+            LLMMessage(parts: [.text("second")], role: .user),
+        ]
+        let json = try body(makeDeepSeek().buildMultiTurnRequest(contents: contents, apiKey: "k", responseSchema: schema))
+
+        let messages = try #require(json["messages"] as? [[String: Any]])
+        try #require(messages.count == 3)
+        #expect(messages[0]["content"] as? String == "first")
+        #expect((messages[2]["content"] as? String)?.hasPrefix("second\n\nRespond only with a JSON object") == true)
+    }
+
     // MARK: - Headers
 
     @Test
@@ -197,6 +322,7 @@ struct OpenAIRequestTests {
             #expect(!url.absoluteString.contains("SECRET"))
             #expect(request.value(forHTTPHeaderField: "Authorization") == "Bearer SECRET")
             #expect(request.value(forHTTPHeaderField: "Content-Type") == "application/json")
+            #expect(request.timeoutInterval == 120, "the configured timeout rides on the request, so an injected session honors it")
         }
     }
 
@@ -206,15 +332,15 @@ struct OpenAIRequestTests {
         #expect(plain.value(forHTTPHeaderField: "X-Title") == nil)
         #expect(plain.value(forHTTPHeaderField: "HTTP-Referer") == nil)
 
-        let attributed = try makeGroq(appName: "Sophon Example", appURL: URL(string: "https://luminoid.dev")).buildRequest(promptText: "P", apiKey: "k")
+        let attributed = try makeGroq(appName: "Sophon Example", appURL: URL(string: "https://example.com/app")).buildRequest(promptText: "P", apiKey: "k")
         #expect(attributed.value(forHTTPHeaderField: "X-Title") == "Sophon Example")
-        #expect(attributed.value(forHTTPHeaderField: "HTTP-Referer") == "https://luminoid.dev")
+        #expect(attributed.value(forHTTPHeaderField: "HTTP-Referer") == "https://example.com/app")
     }
 
     @Test
     func `Regional endpoints resolve their generation URL`() throws {
         let client = GLMAPIClient(configuration: GLMClientConfiguration(
-            keychainAccount: "com.sophon.tests.glm", endpoint: GLMModel.endpoint(region: .china), defaults: LLMTestSupport.makeDefaults(), logHandler: { _, _ in }
+            keychainAccount: "com.sophon.tests.glm", endpoint: GLMModel.endpoint(region: .china), defaults: LLMTestSupport.makeDefaults()
         ))
         let request = try client.buildRequest(promptText: "P", apiKey: "k")
         #expect(request.url?.absoluteString == "https://open.bigmodel.cn/api/paas/v4/chat/completions")

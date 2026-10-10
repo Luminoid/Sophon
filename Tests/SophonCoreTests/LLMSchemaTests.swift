@@ -9,6 +9,7 @@
 
 import Foundation
 import SophonCore
+import SophonTestSupport
 import Testing
 
 struct LLMSchemaTests {
@@ -37,6 +38,42 @@ struct LLMSchemaTests {
         #expect((properties["name"] as? [String: Any])?["type"] as? String == "STRING")
         let tags = try #require(properties["tags"] as? [String: Any])
         #expect((tags["items"] as? [String: Any])?["type"] as? String == "STRING")
+    }
+
+    @Test(arguments: [
+        (LLMSchema.string(), "STRING"),
+        (LLMSchema.integer(), "INTEGER"),
+        (LLMSchema.number(), "NUMBER"),
+        (LLMSchema.boolean(), "BOOLEAN"),
+        (LLMSchema.array(items: .string()), "ARRAY"),
+        (LLMSchema.object(properties: ["a": .string()]), "OBJECT"),
+    ])
+    func `Every schema kind encodes its OpenAPI type and omits what it was not given`(schema: LLMSchema, type: String) throws {
+        let json = try encodeToDictionary(schema)
+
+        #expect(json["type"] as? String == type)
+        #expect(json["description"] == nil)
+        #expect(json["enum"] == nil)
+        #expect(json["required"] == nil)
+        #expect(json["propertyOrdering"] == nil)
+    }
+
+    @Test
+    func `Enum values and descriptions encode where given`() throws {
+        let json = try encodeToDictionary(LLMSchema.string(description: "Level", enumValues: ["low", "medium", "high"]))
+
+        #expect(json["description"] as? String == "Level")
+        #expect(json["enum"] as? [String] == ["low", "medium", "high"])
+
+        let array = try encodeToDictionary(LLMSchema.array(items: .object(properties: ["material": .string()]), description: "Soil layers"))
+        #expect(array["description"] as? String == "Soil layers")
+        #expect((array["items"] as? [String: Any])?["type"] as? String == "OBJECT")
+    }
+
+    @Test
+    func `An empty property ordering is omitted`() throws {
+        let json = try encodeToDictionary(LLMSchema.object(properties: ["a": .string()], propertyOrdering: []))
+        #expect(json["propertyOrdering"] == nil)
     }
 
     @Test
@@ -129,7 +166,27 @@ struct LLMSchemaTests {
     // MARK: - Helpers
 
     private func encodeToDictionary(_ value: some Encodable) throws -> [String: Any] {
-        try dictionary(from: JSONEncoder().encode(value))
+        try LLMTestSupport.encodeToDictionary(value)
+    }
+
+    // MARK: - Determinism
+
+    /// Request bodies go through the sorted-key encoder, so a strict schema
+    /// is the same bytes on every encode and its properties go out in
+    /// alphabetical order; `propertyOrdering` has no say in this dialect.
+    @Test
+    func `A strict schema encodes to the same bytes every time, properties in alphabetical order`() throws {
+        let encoder = LLMHTTP.makeBodyEncoder()
+        let first = try encoder.encode(sample.encoded(as: .jsonSchema))
+        let second = try encoder.encode(sample.encoded(as: .jsonSchema))
+        #expect(first == second)
+        let more = try Set((0 ..< 20).map { _ in try encoder.encode(sample.encoded(as: .jsonSchema)) })
+        #expect(more == [first])
+
+        let text = try #require(String(data: first, encoding: .utf8))
+        let positions = ["confidence", "name", "pot", "tags"].compactMap { text.range(of: "\"\($0)\":")?.lowerBound }
+        try #require(positions.count == 4)
+        #expect(positions == positions.sorted(), "declared order was name, confidence, tags, pot")
     }
 
     private func dictionary(from data: Data) throws -> [String: Any] {

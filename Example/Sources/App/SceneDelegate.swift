@@ -18,8 +18,15 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     ) {
         guard let windowScene = scene as? UIWindowScene else { return }
         let window = UIWindow(windowScene: windowScene)
-        window.rootViewController = UINavigationController(rootViewController: ExampleViewController())
+        window.rootViewController = UINavigationController(rootViewController: ExampleCatalogViewController())
         window.makeKeyAndVisible()
         self.window = window
+    }
+
+    /// Every return to the foreground passes through here. A Keychain answer
+    /// cached while the device was locked may be wrong now, so the screens
+    /// read again.
+    func sceneDidBecomeActive(_ scene: UIScene) {
+        ExampleProviders.keychainMayHaveChanged()
     }
 }

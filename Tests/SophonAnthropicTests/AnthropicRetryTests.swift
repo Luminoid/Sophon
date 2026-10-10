@@ -2,8 +2,10 @@
 //  AnthropicRetryTests.swift
 //  SophonAnthropicTests
 //
-//  End-to-end through the mock transport: overload retry, the 413 path that
-//  re-encodes images smaller, and paged model listing.
+//  End-to-end through the mock transport: overload and transport retries,
+//  cancellation, the 413 path that re-encodes images smaller (once), the
+//  retired-model fallback with persisted reset under both policies, and
+//  paged model listing.
 //
 
 import Foundation
@@ -17,14 +19,30 @@ struct AnthropicRetryTests {
     private static let hello = #"{"content":[{"type":"text","text":"hello"}],"stop_reason":"end_turn"}"#
     private static let host = "api.anthropic.com"
 
-    private func makeClient() -> AnthropicAPIClient {
+    private static let unknownModel = #"{"type":"error","error":{"type":"not_found_error","message":"model: claude-opus-5"}}"#
+    private static let fast = LLMRetryPolicy(maxAttempts: 3, baseDelay: 0.001, maxDelay: 0.002, usesJitter: false)
+
+    private static var fastMinimal: LLMRetryPolicy {
+        var policy = LLMRetryPolicy.minimal
+        policy.baseDelay = 0.001
+        policy.maxDelay = 0.002
+        return policy
+    }
+
+    private func makeClient(defaults: UserDefaults? = nil, policy: LLMRetryPolicy = fast) -> AnthropicAPIClient {
         let configuration = AnthropicClientConfiguration(
             keychainAccount: "com.sophon.tests.anthropic.retry",
-            defaults: LLMTestSupport.makeDefaults(),
-            retryPolicy: LLMRetryPolicy(maxAttempts: 3, baseDelay: 0.001, maxDelay: 0.002, usesJitter: false),
-            logHandler: { _, _ in }
+            defaults: defaults ?? LLMTestSupport.makeDefaults(),
+            retryPolicy: policy
         )
         return AnthropicAPIClient(configuration: configuration, session: LLMMockURLProtocol.makeSession())
+    }
+
+    private func sendHi(_ client: AnthropicAPIClient, seen: ((LLMRequestVariant) -> Void)? = nil) async throws -> String {
+        try await client.sendPlainText(label: "test") { variant in
+            seen?(variant)
+            return try client.buildRequest(promptText: "hi", apiKey: "k", modelID: variant.modelID)
+        }
     }
 
     @Test
@@ -58,6 +76,160 @@ struct AnthropicRetryTests {
 
         #expect(result == "hello")
         #expect(compressed == [false, true])
+    }
+
+    @Test
+    func `A second 413 is final`() async {
+        LLMMockURLProtocol.setStubs([.init(statusCode: 413, json: "{}")], for: Self.host)
+
+        do {
+            _ = try await sendHi(makeClient())
+            Issue.record("Expected requestTooLarge")
+        } catch AnthropicError.requestTooLarge {
+            // expected
+        } catch {
+            Issue.record("Expected requestTooLarge, got \(error)")
+        }
+        #expect(LLMMockURLProtocol.requestCount(for: Self.host) == 2, "one retry with smaller images, never a third identical upload")
+    }
+
+    @Test
+    func `Unknown model retries on the fallback and persists the reset`() async throws {
+        let defaults = LLMTestSupport.makeDefaults()
+        defaults.set("claudeOpus5", forKey: "ai.anthropicModel")
+        LLMMockURLProtocol.setStubs([.init(statusCode: 404, json: Self.unknownModel), .init(statusCode: 200, json: Self.hello)], for: Self.host)
+
+        var seen: [String] = []
+        let result = try await sendHi(makeClient(defaults: defaults)) { seen.append($0.modelID) }
+
+        #expect(result == "hello")
+        #expect(seen == ["claude-opus-5", "claude-haiku-5-5"])
+        #expect(defaults.string(forKey: "ai.anthropicModel") == "claudeHaiku55")
+    }
+
+    @Test
+    func `Minimal policy fails on an unknown model but still persists the reset`() async {
+        let defaults = LLMTestSupport.makeDefaults()
+        defaults.set("claudeOpus5", forKey: "ai.anthropicModel")
+        LLMMockURLProtocol.setStubs([.init(statusCode: 404, json: Self.unknownModel), .init(statusCode: 200, json: Self.hello)], for: Self.host)
+
+        do {
+            _ = try await sendHi(makeClient(defaults: defaults, policy: Self.fastMinimal))
+            Issue.record("Expected modelRetired")
+        } catch let AnthropicError.modelRetired(name) {
+            #expect(name == "claude-opus-5")
+        } catch {
+            Issue.record("Expected modelRetired, got \(error)")
+        }
+        #expect(LLMMockURLProtocol.requestCount(for: Self.host) == 1, "no same-call retry under the minimal policy")
+        #expect(defaults.string(forKey: "ai.anthropicModel") == "claudeHaiku55", "the next call still gets a model that answers")
+    }
+
+    @Test
+    func `A feature's own model failing leaves the user's selection alone`() async {
+        let defaults = LLMTestSupport.makeDefaults()
+        defaults.set("claudeOpus5", forKey: "ai.anthropicModel")
+        // "claude-opus-5" is the start of "claude-opus-5-5": the IDs are compared whole.
+        let body = #"{"type":"error","error":{"type":"not_found_error","message":"model: claude-opus-5-5"}}"#
+        LLMMockURLProtocol.setStubs([.init(statusCode: 404, json: body)], for: Self.host)
+        let recorder = LLMLogRecorder()
+        let client = makeClient(defaults: defaults, policy: Self.fastMinimal)
+
+        do {
+            _ = try await recorder.record {
+                try await client.sendPlainText(label: "pinned") { _ in
+                    try client.buildRequest(promptText: "hi", apiKey: "k", modelID: "claude-opus-5-5")
+                }
+            }
+            Issue.record("Expected pinnedModelRetired")
+        } catch let AnthropicError.pinnedModelRetired(name) {
+            #expect(name == "claude-opus-5-5", "the error names the model that failed")
+        } catch {
+            Issue.record("Expected pinnedModelRetired, got \(error)")
+        }
+        #expect(LLMMockURLProtocol.requestCount(for: Self.host) == 1)
+        #expect(defaults.string(forKey: "ai.anthropicModel") == "claudeOpus5")
+        #expect(recorder.contains("the stored selection 'claude-opus-5' is kept"))
+    }
+
+    @Test
+    func `A selection that is the fallback itself moves to another model when it is retired`() async throws {
+        let defaults = LLMTestSupport.makeDefaults()
+        defaults.set("claudeHaiku55", forKey: "ai.anthropicModel")
+        let body = #"{"type":"error","error":{"type":"not_found_error","message":"model: claude-haiku-5-5"}}"#
+        LLMMockURLProtocol.setStubs([.init(statusCode: 404, json: body), .init(statusCode: 200, json: Self.hello)], for: Self.host)
+
+        var seen: [String] = []
+        let result = try await sendHi(makeClient(defaults: defaults)) { seen.append($0.modelID) }
+
+        #expect(result == "hello")
+        #expect(seen == ["claude-haiku-5-5", "claude-sonnet-5-5"], "the retry goes to another model, not to the one that failed")
+        #expect(defaults.string(forKey: "ai.anthropicModel") == "claudeSonnet55")
+    }
+
+    @Test
+    func `A 401 is not retried`() async {
+        LLMMockURLProtocol.setStubs(
+            [.init(statusCode: 401, json: #"{"type":"error","error":{"type":"authentication_error","message":"API key is invalid."}}"#), .init(statusCode: 200, json: Self.hello)],
+            for: Self.host
+        )
+
+        await #expect(throws: AnthropicError.self) {
+            _ = try await sendHi(makeClient())
+        }
+        #expect(LLMMockURLProtocol.requestCount(for: Self.host) == 1)
+    }
+
+    @Test
+    func `A cancelled request leaves as CancellationError, logs at info, and is not retried`() async {
+        LLMMockURLProtocol.setStubs([.failure(.cancelled), .init(statusCode: 200, json: Self.hello)], for: Self.host)
+        let recorder = LLMLogRecorder()
+
+        await #expect(throws: CancellationError.self) {
+            _ = try await recorder.record { try await sendHi(makeClient()) }
+        }
+        #expect(LLMMockURLProtocol.requestCount(for: Self.host) == 1)
+        #expect(recorder.messages(at: .info) == ["Claude API request cancelled"])
+        #expect(recorder.messages(at: .error).isEmpty)
+    }
+
+    @Test
+    func `A transport failure is retried with compressed images`() async throws {
+        LLMMockURLProtocol.setStubs([.failure(.timedOut), .init(statusCode: 200, json: Self.hello)], for: Self.host)
+
+        var compressed: [Bool] = []
+        let result = try await sendHi(makeClient()) { compressed.append($0.useCompressedImages) }
+
+        #expect(result == "hello")
+        #expect(compressed == [false, true])
+    }
+
+    @Test
+    func `Listing stops after ten pages`() async throws {
+        // The one stub repeats, so every page names a next one.
+        LLMMockURLProtocol.setStubs([.init(statusCode: 200, json: #"{"data":[{"id":"claude-x"}],"has_more":true,"last_id":"claude-x"}"#)], for: Self.host)
+
+        let models = try await makeClient().listModels(apiKey: "test-key")
+
+        #expect(models.count == 10)
+        #expect(LLMMockURLProtocol.requestCount(for: Self.host) == 10)
+    }
+
+    @Test
+    func `A listing that answers with an unknown model never resets the selection`() async {
+        let defaults = LLMTestSupport.makeDefaults()
+        defaults.set("claudeOpus5", forKey: "ai.anthropicModel")
+        LLMMockURLProtocol.setStubs([.init(statusCode: 404, json: Self.unknownModel)], for: Self.host)
+
+        do {
+            _ = try await makeClient(defaults: defaults).listModels(apiKey: "test-key")
+            Issue.record("Expected a 404")
+        } catch let AnthropicError.serverError(code, _) {
+            #expect(code == 404)
+        } catch {
+            Issue.record("Expected serverError(404), got \(error)")
+        }
+        #expect(defaults.string(forKey: "ai.anthropicModel") == "claudeOpus5")
     }
 
     @Test

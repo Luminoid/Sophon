@@ -17,7 +17,7 @@ private struct TextAnalysis: Decodable {
     let summary: String
 }
 
-final class StructuredOutputViewController: ExamplePageViewController {
+final class StructuredOutputViewController: ExampleGenerationPageViewController {
     // MARK: - Constants
 
     private static let sampleText = """
@@ -40,19 +40,11 @@ final class StructuredOutputViewController: ExamplePageViewController {
 
     private var generateTask: Task<Void, Never>?
 
-    private lazy var modelPicker = ExampleModelPicker(owner: self)
-    private lazy var inputTextView = makeInputTextView(text: Self.sampleText)
-    private lazy var resultTextView = makeResultTextView()
-    private lazy var analyzeButton = makeActionButton("Analyze") { [weak self] in self?.analyze() }
+    private lazy var inputTextView = ExampleControls.makeInputTextView(text: Self.sampleText, label: "Text to analyze")
+    private lazy var analyzeButton = ExampleControls.makeActionButton("Analyze") { [weak self] in self?.analyze() }
 
-    /// Lets Command-Return reach the page before the input view is focused.
-    override var canBecomeFirstResponder: Bool { true }
-
-    override var keyCommands: [UIKeyCommand]? {
-        let analyze = UIKeyCommand(input: "\r", modifierFlags: .command, action: #selector(analyzeFromKeyboard))
-        analyze.discoverabilityTitle = "Analyze"
-        return [analyze]
-    }
+    override var primaryActionTitle: String? { "Analyze" }
+    override var resultAccessibilityLabel: String { "Decoded result" }
 
     // MARK: - Init
 
@@ -65,8 +57,7 @@ final class StructuredOutputViewController: ExamplePageViewController {
     override func viewDidLoad() {
         super.viewDidLoad()
 
-        addSectionHeader("Provider and Model")
-        stackView.addArrangedSubview(modelPicker.button)
+        addModelPickerSection()
 
         addSectionHeader("Input")
         stackView.addArrangedSubview(inputTextView)
@@ -80,69 +71,59 @@ final class StructuredOutputViewController: ExamplePageViewController {
         )
     }
 
-    override func viewWillAppear(_ animated: Bool) {
-        super.viewWillAppear(animated)
-        // Settings can change the selection while this page is off screen.
-        modelPicker.reload()
-    }
-
-    override func viewDidAppear(_ animated: Bool) {
-        super.viewDidAppear(animated)
-        becomeFirstResponder()
-    }
-
     // MARK: - Actions
 
+    override func performPrimaryAction() {
+        analyze()
+    }
+
     private func analyze() {
+        // The result sits under the keyboard.
+        dismissKeyboard()
         let text = (inputTextView.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else {
-            resultTextView.text = "Enter some text to analyze."
+            showResult("Enter some text to analyze.")
             return
         }
-        let provider = ExampleProviders.selected
-        guard provider.isAvailable else {
-            resultTextView.text = "Set up \(provider.title) in Settings (API key and toggle), or pick another provider above."
-            return
-        }
+        guard let provider = readyProvider() else { return }
         generateTask?.cancel()
         setBusy(true, on: analyzeButton)
-        resultTextView.text = ""
+        resultTextView.text = nil
         let prompt = "Analyze the following text.\n\n" + text
-        let modelID = provider.client.currentModelID
         let started = ContinuousClock.now
-        ExampleLog.info("Structured Output: analyzing \(text.count) characters with \(provider.title) (\(modelID))")
+        ExampleLog.info("Structured Output: analyzing \(text.count) characters with \(provider.title) (\(provider.client.currentModelID))")
         // A cancelled task must not touch UI afterwards: a newer analyze owns
         // the result view and button by then.
         generateTask = Task { [weak self] in
             do {
-                let analysis = try await provider.client.generateStructured(
-                    TextAnalysis.self,
-                    label: "exampleAnalyze",
-                    prompt: prompt,
-                    parts: [],
-                    schema: Self.schema,
-                    temperature: 0.1,
-                    retryPolicy: nil
-                )
+                // The short form: no media parts, and the retry policy the configuration names.
+                let analysis = try await provider.client.generateStructured(TextAnalysis.self, label: "exampleAnalyze", prompt: prompt, schema: Self.schema)
                 guard let self, !Task.isCancelled else { return }
-                ExampleLog.info("Structured Output: \(provider.title) returned a TextAnalysis in \(ExampleLog.elapsed(since: started))")
-                resultTextView.text = """
+                // Read after the call: a retired model falls back to another one within it.
+                let modelID = provider.client.currentModelID
+                ExampleLog.info("Structured Output: \(provider.title) (\(modelID)) returned a TextAnalysis in \(ExampleLog.elapsed(since: started))")
+                finishAnalyze()
+                showResult("""
                 provider: \(provider.title) (\(modelID))
                 sentiment: \(analysis.sentiment)
                 keywords: \(analysis.keywords.joined(separator: ", "))
                 summary: \(analysis.summary)
-                """
-                setBusy(false, on: analyzeButton)
+                """)
             } catch {
                 guard let self, !Task.isCancelled else { return }
-                ExampleLog.error("Structured Output: \(provider.title) (\(modelID)) failed: \(error.localizedDescription)")
-                resultTextView.text = "Error: \(error.localizedDescription)"
-                setBusy(false, on: analyzeButton)
+                finishAnalyze()
+                // A cancellation is the caller's doing, never a failure to show.
+                guard !(error is CancellationError) else { return }
+                ExampleLog.error("Structured Output: \(provider.title) (\(provider.client.currentModelID)) failed", error: error)
+                showResult("Error: \(describe(error, from: provider))", isError: true)
             }
         }
     }
 
-    @objc private func analyzeFromKeyboard() {
-        analyze()
+    // MARK: - UI Updates
+
+    private func finishAnalyze() {
+        setBusy(false, on: analyzeButton)
+        reloadModelPicker()
     }
 }

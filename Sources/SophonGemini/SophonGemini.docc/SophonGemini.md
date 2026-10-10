@@ -17,3 +17,9 @@ Build a ``GeminiClientConfiguration`` with your app's Keychain account and keep 
 ### Catalog
 
 - ``GeminiModel``
+
+### Wire types
+
+- ``GeminiRequest``
+- ``GeminiGenerationConfig``
+- ``GeminiResponse``

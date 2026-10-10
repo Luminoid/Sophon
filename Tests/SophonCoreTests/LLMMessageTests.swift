@@ -2,25 +2,30 @@
 //  LLMMessageTests.swift
 //  SophonCoreTests
 //
-//  Locks the neutral message types: role parsing from provider names, part
-//  accessors, and the direct JSON encoding consumers relied on since 0.1.
+//  Locks the neutral message types: role names, part accessors, and the
+//  direct JSON encoding consumers relied on since 0.1.
 //
 
 import Foundation
 import SophonCore
+import SophonTestSupport
 import Testing
 
 struct LLMMessageTests {
     @Test
-    func `Provider role names map onto the neutral set`() {
-        #expect(LLMRole(providerRole: "user") == .user)
-        #expect(LLMRole(providerRole: "model") == .assistant)
-        #expect(LLMRole(providerRole: "Assistant") == .assistant)
-        #expect(LLMRole(providerRole: "system") == .system)
-        #expect(LLMRole(providerRole: "tool") == nil)
-        #expect(LLMMessage(parts: [], role: "model").role == .assistant)
-        #expect(LLMMessage(parts: [], role: "nope").role == nil)
+    func `Roles are written by their neutral names`() {
+        #expect(LLMRole(rawValue: "user") == .user)
+        #expect(LLMRole(rawValue: "assistant") == .assistant)
+        #expect(LLMRole(rawValue: "system") == .system)
+        #expect(LLMRole(rawValue: "model") == nil, "provider spellings belong to the provider targets")
         #expect(LLMMessage(parts: []).role == nil)
+    }
+
+    @Test
+    func `Messages and parts are hashable, for diffable pickers and sets`() {
+        let first = LLMMessage(parts: [.text("hi")], role: .user)
+        let second = LLMMessage(parts: [.text("hi")], role: .assistant)
+        #expect(Set([first, second, first]).count == 2)
     }
 
     @Test
@@ -53,8 +58,23 @@ struct LLMMessageTests {
         #expect(anonymous["role"] == nil)
     }
 
+    @Test
+    func `A plain-text payload decodes only from base64 of UTF-8 text`() {
+        #expect(LLMPart.decodedPlainText(Data("Hello, document".utf8).base64EncodedString()) == "Hello, document")
+        #expect(LLMPart.decodedPlainText("not base64 at all!") == nil)
+        #expect(LLMPart.decodedPlainText("//79/w==") == nil, "valid base64 of bytes that are not UTF-8")
+    }
+
+    @Test
+    func `A conversation mentions JSON when any text part says so, in any case`() {
+        let plain = [LLMMessage(parts: [.text("Name a fern.")], role: .user)]
+        #expect(!plain.mentionsJSON)
+        let mentioning = plain + [LLMMessage(parts: [.inlineData(mimeType: "image/png", data: "QUJD"), .text("Answer as Json.")], role: .system)]
+        #expect(mentioning.mentionsJSON)
+        #expect(LLMMessage.jsonOnlyInstruction == "Respond only with a JSON object.")
+    }
+
     private func encodeToDictionary(_ value: some Encodable) throws -> [String: Any] {
-        let object = try JSONSerialization.jsonObject(with: JSONEncoder().encode(value))
-        return try #require(object as? [String: Any])
+        try LLMTestSupport.encodeToDictionary(value)
     }
 }

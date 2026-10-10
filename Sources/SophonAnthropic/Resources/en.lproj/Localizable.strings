@@ -7,8 +7,9 @@
 "anthropic.error.contentBlocked" = "Claude declined to process this content.";
 "anthropic.error.insufficientQuota" = "The Claude API account has no remaining credit. Check billing in the Claude Console.";
 "anthropic.error.invalidAPIKey" = "Invalid Claude API key. Check your key in Settings.";
-"anthropic.error.invalidEndpoint" = "The configured API endpoint is invalid.";
-"anthropic.error.invalidRequest" = "Claude rejected the request.";
-"anthropic.error.modelRetired" = "The selected Claude model is no longer available. Reset to default. Please try again.";
+"anthropic.error.invalidEndpoint" = "The configured Claude API endpoint is invalid (%@).";
+"anthropic.error.invalidRequest" = "Claude rejected the request (%@).";
+"anthropic.error.modelRetired" = "The selected Claude model is no longer available (%@). Switched to a fallback model. Please try again.";
 "anthropic.error.overloaded" = "Claude is temporarily overloaded. Please try again in a moment.";
-"anthropic.error.serverError" = "Claude server error";
+"anthropic.error.pinnedModelRetired" = "The requested Claude model is no longer available (%@). Your selected model was not changed.";
+"anthropic.error.serverError" = "Claude server error (%d)";

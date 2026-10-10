@@ -15,7 +15,7 @@ import Testing
 @MainActor
 struct GeminiRequestURLTests {
     private func makeClient(apiBaseURL: String) -> GeminiAPIClient {
-        GeminiAPIClient(configuration: TestSupport.makeConfiguration(apiBaseURL: apiBaseURL))
+        GeminiAPIClient(configuration: GeminiTestSupport.makeConfiguration(apiBaseURL: apiBaseURL))
     }
 
     @Test
@@ -26,7 +26,7 @@ struct GeminiRequestURLTests {
         #expect(bare.url?.absoluteString == expected)
         #expect(slashed.url?.absoluteString == expected)
 
-        var configuration = TestSupport.makeConfiguration()
+        var configuration = GeminiTestSupport.makeConfiguration()
         configuration.apiBaseURL = "https://proxy.example.com/v1beta/models"
         #expect(configuration.apiBaseURL == "https://proxy.example.com/v1beta/models/")
     }

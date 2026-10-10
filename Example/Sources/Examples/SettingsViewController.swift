@@ -12,17 +12,26 @@ import UIKit
 final class SettingsViewController: UIViewController, UITableViewDataSource, UITableViewDelegate {
     // MARK: - Properties
 
-    /// Groups in ExampleAccessGroup order, providers in ExampleProviders.all order; empty groups are dropped.
-    private let sections: [(group: ExampleAccessGroup, providers: [ExampleProviderDescriptor])] = ExampleAccessGroup.allCases.compactMap { group in
-        let providers = ExampleProviders.all.filter { $0.accessGroup == group }
-        return providers.isEmpty ? nil : (group, providers)
+    /// A provider with the state its row shows.
+    private struct Row {
+        let provider: ExampleProviderDescriptor
+        let state: ExampleProviderState
+        let isInUse: Bool
     }
+
+    /// Groups in ExampleAccessGroup order, providers in ExampleProviders.all
+    /// order; empty groups are dropped. Rebuilt when the list appears and on
+    /// every provider change while it is on screen, so the cells render from
+    /// a snapshot and never read the Keychain themselves.
+    private var sections: [(group: ExampleAccessGroup, rows: [Row])] = []
 
     private lazy var tableView: UITableView = {
         let tableView = UITableView(frame: .zero, style: .insetGrouped)
         tableView.dataSource = self
         tableView.delegate = self
         tableView.register(UITableViewCell.self, forCellReuseIdentifier: "cell")
+        // Rows keep a readable line length on a wide iPad window.
+        tableView.cellLayoutMarginsFollowReadableWidth = true
         return tableView
     }()
 
@@ -40,11 +49,35 @@ final class SettingsViewController: UIViewController, UITableViewDataSource, UIT
             tableView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             tableView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
         ])
+        // Another window can save a key or switch the demos while this list is up.
+        // A selector-based observer unregisters itself when the list goes away.
+        NotificationCenter.default.addObserver(self, selector: #selector(providersDidChange), name: ExampleProviders.didChangeNotification, object: nil)
     }
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
         // Keys, toggles, models, and the demo selection all change on the detail page.
+        reloadSections()
+    }
+
+    // MARK: - Actions
+
+    /// Off screen the list waits for viewWillAppear.
+    @objc private func providersDidChange() {
+        guard view.window != nil else { return }
+        reloadSections()
+    }
+
+    // MARK: - UI Updates
+
+    private func reloadSections() {
+        let selectedTitle = ExampleProviders.selected.title
+        // The Keychain answers come from the cache; only a provider whose key changed is read again.
+        let rows = ExampleProviders.all.map { Row(provider: $0, state: ExampleProviders.state(of: $0), isInUse: $0.title == selectedTitle) }
+        sections = ExampleAccessGroup.allCases.compactMap { group in
+            let groupRows = rows.filter { $0.provider.accessGroup == group }
+            return groupRows.isEmpty ? nil : (group, groupRows)
+        }
         tableView.reloadData()
     }
 
@@ -63,21 +96,20 @@ final class SettingsViewController: UIViewController, UITableViewDataSource, UIT
     }
 
     func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
-        sections[section].providers.count
+        sections[section].rows.count
     }
 
     func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
         let cell = tableView.dequeueReusableCell(withIdentifier: "cell", for: indexPath)
-        let provider = sections[indexPath.section].providers[indexPath.row]
-        let inUse = ExampleProviders.selected.title == provider.title
+        let row = sections[indexPath.section].rows[indexPath.row]
 
+        // VoiceOver reads the text and the secondary text of the configuration; the cell adds no value of its own.
         var config = cell.defaultContentConfiguration()
-        config.text = provider.title
-        config.secondaryText = (inUse ? "In use for the demos · " : "") + provider.statusSummary
-        config.image = UIImage(systemName: inUse ? "checkmark.circle.fill" : provider.isAvailable ? "key.fill" : "key")
+        config.text = row.provider.title
+        config.secondaryText = (row.isInUse ? "In use for the demos · " : "") + row.state.summary
+        config.image = UIImage(systemName: row.isInUse ? "checkmark.circle.fill" : row.state.isAvailable ? "key.fill" : "key")
         cell.contentConfiguration = config
         cell.accessoryType = .disclosureIndicator
-        cell.accessibilityValue = config.secondaryText
         return cell
     }
 
@@ -85,7 +117,7 @@ final class SettingsViewController: UIViewController, UITableViewDataSource, UIT
 
     func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
         tableView.deselectRow(at: indexPath, animated: true)
-        let provider = sections[indexPath.section].providers[indexPath.row]
+        let provider = sections[indexPath.section].rows[indexPath.row].provider
         navigationController?.pushViewController(ProviderSettingsViewController(provider: provider), animated: true)
     }
 }

@@ -29,16 +29,32 @@ An app usually imports a provider target, which re-exports this module. Import `
 - ``LLMRetryPolicy``
 - ``LLMRetryLoop``
 - ``LLMRequestVariant``
-- ``LLMClientError``
 - ``LLMHTTP``
+
+### Images
+
+- ``LLMImageEncoder``
+- ``LLMImageEncodingError``
+
+### Errors
+
+- ``LLMClientError``
+- ``LLMErrorKind``
+- ``LLMInvalidResponseReason``
+- ``LLMErrorDetail``
+- ``LLMErrorCopy``
 
 ### Model catalogs
 
 - ``LLMModelPreset``
 - ``LLMModelInfo``
+- ``LLMModelLifecycle``
+- ``LLMModelTier``
+- ``LLMModelPricing``
+- ``LLMCurrency``
+- ``LLMProviderFreeAccess``
 - ``LLMModelStore``
 - ``LLMCatalogAudit``
-- ``LLMProviderFreeAccess``
 
 ### Configuration and clients
 
@@ -46,6 +62,10 @@ An app usually imports a provider target, which re-exports this module. Import `
 - ``LLMAPIKeyStatus``
 - ``LLMClient``
 - ``LLMRemoteModel``
-- ``LLMErrorCopy``
 - ``SophonKeychain``
+
+### Logging
+
 - ``SophonLog``
+- ``SophonLogLevel``
+- ``SophonLogEntry``

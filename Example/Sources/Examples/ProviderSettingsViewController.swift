@@ -3,7 +3,7 @@
 //  SophonExample
 //
 //  One provider's settings: API key storage (SophonKeychain via the
-//  configuration) with a masked-or-revealed preview of the stored key,
+//  configuration, with the section itself in ExampleAPIKeySectionView),
 //  feature toggle, model selection through the provider's model store, a live
 //  model listing, and the button that points the demo pages at this provider.
 //
@@ -17,125 +17,62 @@ final class ProviderSettingsViewController: ExamplePageViewController {
 
     /// How long a copied key stays on the clipboard.
     private static let clipboardLifetime: TimeInterval = 60
+    /// The most fetched models the menu offers. A gateway lists hundreds, and
+    /// a menu that long is no way to pick one; the listing shows them all.
+    private static let maxFetchedModelMenuItems = 50
 
     // MARK: - Properties
 
     private let provider: ExampleProviderDescriptor
     private var listTask: Task<Void, Never>?
-    /// Whether the stored key and the entry field show their characters. Reset
-    /// whenever the page appears, so a key is never left on screen by accident.
-    private var isKeyRevealed = false
 
-    private lazy var accessLabel = makeFootnoteLabel(Self.accessDescription(provider))
-
-    /// The stored key, masked to its last four characters or shown in full.
-    private lazy var keyPreviewLabel: UILabel = {
-        let label = UILabel()
-        label.font = UIFontMetrics(forTextStyle: .body).scaledFont(for: .monospacedSystemFont(ofSize: 15, weight: .regular))
-        label.adjustsFontForContentSizeCategory = true
-        label.numberOfLines = 0
-        label.lineBreakMode = .byCharWrapping
-        label.accessibilityLabel = "Stored key"
-        return label
-    }()
-
-    private lazy var revealButton = makeInlineButton("Show", systemImage: "eye") { [weak self] in self?.toggleKeyReveal() }
-
-    private lazy var copyButton: UIButton = {
-        let button = makeInlineButton("Copy", systemImage: "doc.on.doc") { [weak self] in self?.copyKey() }
-        button.accessibilityLabel = "Copy the stored key"
-        return button
-    }()
-
-    /// Hidden until a key is stored.
-    private lazy var keyPreviewRow: UIStackView = {
-        let row = UIStackView(arrangedSubviews: [keyPreviewLabel, revealButton, copyButton])
-        row.spacing = 8
-        row.alignment = .center
-        row.isHidden = true
-        return row
-    }()
-
-    private lazy var keyField: UITextField = {
-        let field = UITextField()
-        field.placeholder = "\(provider.title) API key"
-        field.borderStyle = .roundedRect
-        field.isSecureTextEntry = true
-        field.autocorrectionType = .no
-        field.autocapitalizationType = .none
-        // A revealed field is a plain one: keep smart punctuation from rewriting a key's dashes or quotes.
-        field.spellCheckingType = .no
-        field.smartDashesType = .no
-        field.smartQuotesType = .no
-        field.smartInsertDeleteType = .no
-        field.keyboardType = .asciiCapable
-        field.returnKeyType = .done
-        field.font = .preferredFont(forTextStyle: .body)
-        field.adjustsFontForContentSizeCategory = true
-        field.addAction(UIAction { [weak self] _ in
-            // Return saves what was typed; on an empty field it only drops the keyboard.
-            guard let self, keyField.hasText else { return }
-            saveKey()
-        }, for: .editingDidEndOnExit)
-        return field
-    }()
-
-    private lazy var deleteButton: UIButton = {
-        let button = makeSecondaryButton("Delete") { [weak self] in self?.deleteKey() }
-        button.role = .destructive
-        return button
-    }()
-
-    /// Inline confirmation under the Save/Delete row; the Status section is off-screen on phones.
-    private lazy var keyStatusLabel: UILabel = {
-        let label = makeFootnoteLabel()
-        label.isHidden = true
-        return label
+    private lazy var keySection: ExampleAPIKeySectionView = {
+        let section = ExampleAPIKeySectionView(providerTitle: provider.title)
+        section.loadKey = { [weak self] in self?.provider.configuration.loadAPIKey() }
+        section.onSave = { [weak self] key in self?.saveKey(key) }
+        section.onDelete = { [weak self] in self?.confirmKeyDeletion() }
+        section.onCopy = { [weak self] in self?.copyKey() }
+        return section
     }()
 
     private lazy var enabledSwitch: UISwitch = {
         let toggle = UISwitch()
-        toggle.isOn = provider.configuration.isEnabled
         toggle.accessibilityLabel = "\(provider.title) enabled"
         toggle.addAction(UIAction { [weak self] _ in
             guard let self else { return }
             provider.configuration.setEnabled(enabledSwitch.isOn)
             ExampleLog.info("\(provider.title): feature toggle switched \(enabledSwitch.isOn ? "on" : "off")")
+            ExampleProviders.providerDidChange(provider)
+            keySection.showStatus(nil)
             refreshStatus()
         }, for: .valueChanged)
         return toggle
     }()
 
+    /// The switch carries the same words as its accessibility label, so
+    /// VoiceOver skips this one instead of reading them twice.
     private lazy var toggleLabel: UILabel = {
-        let label = UILabel()
-        label.text = "\(provider.title) enabled"
-        label.font = .preferredFont(forTextStyle: .body)
-        label.adjustsFontForContentSizeCategory = true
+        let label = ExampleControls.makeBodyLabel("\(provider.title) enabled")
+        label.isAccessibilityElement = false
         return label
     }()
 
-    private lazy var modelButton = makeMenuButton(accessibilityLabel: "Model", hint: "Opens a list of models.")
-    private lazy var fetchButton = makeSecondaryButton("Fetch models from the API") { [weak self] in self?.fetchModels() }
-    private lazy var listingLabel = makeFootnoteLabel(provider.listModelsNote)
+    private lazy var modelButton = ExampleControls.makeMenuButton(accessibilityLabel: "Model", hint: "Opens a list of models.")
+    private lazy var fetchButton = ExampleControls.makeSecondaryButton("Fetch models from the API") { [weak self] in self?.fetchModels() }
 
     /// Picks one of the fetched IDs as a custom model; shown once a listing succeeds.
-    private lazy var listedModelButton: UIButton = {
-        let button = makeMenuButton(accessibilityLabel: "Fetched model", hint: "Opens the models the API listed.")
+    private lazy var fetchedModelButton: UIButton = {
+        let button = ExampleControls.makeMenuButton(accessibilityLabel: "Fetched model", hint: "Opens the models the API listed.")
         button.configuration?.title = "Use a fetched model"
         button.isHidden = true
         return button
     }()
 
-    private lazy var listedModelsTextView = makeResultTextView()
-    private lazy var useButton = makeActionButton("Use in the demos") { [weak self] in self?.useInDemos() }
+    private lazy var useButton = ExampleControls.makeActionButton("Use in the demos") { [weak self] in self?.useInDemos() }
+    private lazy var statusLabel = ExampleControls.makeBodyLabel()
 
-    private lazy var statusLabel: UILabel = {
-        let label = UILabel()
-        label.font = .preferredFont(forTextStyle: .body)
-        label.adjustsFontForContentSizeCategory = true
-        label.numberOfLines = 0
-        return label
-    }()
+    override var primaryActionTitle: String? { "Save" }
+    override var resultAccessibilityLabel: String { "Model listing" }
 
     // MARK: - Init
 
@@ -159,242 +96,242 @@ final class ProviderSettingsViewController: ExamplePageViewController {
     override func viewDidLoad() {
         super.viewDidLoad()
 
-        stackView.addArrangedSubview(accessLabel)
+        addFootnote(provider.accessDescription)
+        if let url = provider.keyHintURL {
+            stackView.addArrangedSubview(ExampleControls.makeLinkButton("Get a key at \(url.host() ?? url.absoluteString)", url: url))
+        }
 
         addSectionHeader("API Key")
-        stackView.addArrangedSubview(keyPreviewRow)
-        stackView.addArrangedSubview(keyField)
-        let buttonRow = UIStackView(arrangedSubviews: [
-            makeActionButton("Save") { [weak self] in self?.saveKey() },
-            deleteButton,
-        ])
-        buttonRow.spacing = 12
-        buttonRow.distribution = .fillEqually
-        stackView.addArrangedSubview(buttonRow)
-        stackView.addArrangedSubview(keyStatusLabel)
+        stackView.addArrangedSubview(keySection)
         addFootnote(
             "Stored in the Keychain under the account this app's configuration names, one per provider and region. "
-                + "The stored key shows its last four characters; Show reveals all of it (and what you type), and Copy puts it on this device's clipboard for a minute."
+                + "The stored key shows its last four characters; Show reveals all of it (and what you type) until you leave the page or the app, "
+                + "and Copy puts it on this device's clipboard for a minute."
         )
 
         addSectionHeader("Feature Toggle")
         let toggleRow = UIStackView(arrangedSubviews: [toggleLabel, enabledSwitch])
-        toggleRow.spacing = 12
+        toggleRow.spacing = Self.itemSpacing
+        toggleRow.alignment = .center
         stackView.addArrangedSubview(toggleRow)
-        addFootnote("isAvailable is true only when the toggle is on AND a key is stored.")
+        addFootnote("isAvailable is true only when the toggle is on AND a key is stored. The first key you save switches the toggle on; after that it stays where you put it.")
 
         addSectionHeader("Model")
         stackView.addArrangedSubview(modelButton)
-        addFootnote("Presets come from the catalog's current models; Sophon picks the default. A stored model the app no longer offers resolves through the successor chain, then the fallback model.")
+        addFootnote(
+            "Presets are the catalog's current models, last checked against the provider's pages on \(ExampleModelOption.day(provider.catalogVerifiedOn)); Sophon picks the default. "
+                + "A stored model the app no longer offers resolves through the successor chain, then the fallback model."
+        )
         stackView.addArrangedSubview(fetchButton)
-        stackView.addArrangedSubview(listingLabel)
-        stackView.addArrangedSubview(listedModelButton)
-        stackView.addArrangedSubview(listedModelsTextView)
+        addFootnote(provider.listModelsNote)
+        stackView.addArrangedSubview(fetchedModelButton)
+        stackView.addArrangedSubview(resultTextView)
 
         addSectionHeader("Demos")
         stackView.addArrangedSubview(useButton)
-        addFootnote("The Structured Output and Chat pages talk to the provider in use. Their picker switches provider and model as well.")
+        addFootnote("The Structured Output, Chat, and Image Input pages talk to the provider in use, which needs a key and its toggle on. Their picker switches provider and model as well.")
 
         addSectionHeader("Status")
         stackView.addArrangedSubview(statusLabel)
+
+        // Another window can change this provider's key, toggle, or model, or the demo selection.
+        // A selector-based observer unregisters itself when the page goes away.
+        NotificationCenter.default.addObserver(self, selector: #selector(providersDidChange), name: ExampleProviders.didChangeNotification, object: nil)
     }
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
-        // A second window may have changed the key, the model, or the demo selection.
-        isKeyRevealed = false
-        enabledSwitch.isOn = provider.configuration.isEnabled
+        // A second window may have changed the key, the model, or the demo
+        // selection, and a status line from the last visit says nothing about now.
+        keySection.hideKey()
+        keySection.showStatus(nil)
         rebuildModelMenu()
         refreshStatus()
     }
 
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
-        if isKeyRevealed {
-            isKeyRevealed = false
-            refreshKeyPreview()
-        }
+        keySection.hideKey()
     }
 
     // MARK: - Actions
 
-    private func toggleKeyReveal() {
-        isKeyRevealed.toggle()
-        ExampleLog.info("\(provider.title): stored API key \(isKeyRevealed ? "revealed" : "hidden")")
-        refreshKeyPreview()
+    override func performPrimaryAction() {
+        keySection.save()
     }
 
     /// Local to this device and gone after `clipboardLifetime`, so a pasted key
     /// does not linger in Universal Clipboard or the clipboard history.
     private func copyKey() {
-        guard let key = provider.configuration.loadAPIKey() else { return }
+        guard let key = provider.configuration.loadAPIKey() else {
+            keySection.showStatus("The Keychain did not hand over the key.", isError: true)
+            return
+        }
         UIPasteboard.general.setItems(
             [[UTType.utf8PlainText.identifier: key]],
             options: [.localOnly: true, .expirationDate: Date(timeIntervalSinceNow: Self.clipboardLifetime)]
         )
         ExampleLog.info("\(provider.title): API key copied to the clipboard (this device only, cleared after \(Int(Self.clipboardLifetime)) seconds)")
-        showKeyStatus("Key copied. It stays on this device and leaves the clipboard after a minute.")
+        keySection.showStatus("Key copied. It stays on this device and leaves the clipboard after a minute.")
     }
 
-    private func saveKey() {
-        let key = (keyField.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !key.isEmpty else {
-            showKeyStatus("Enter a key first.")
-            return
-        }
+    private func saveKey(_ key: String) {
         do {
             try provider.configuration.saveAPIKey(key)
         } catch {
-            ExampleLog.error("\(provider.title): saving the API key failed: \(error.localizedDescription)")
-            showKeyStatus(error.localizedDescription)
+            ExampleLog.error("\(provider.title): saving the API key failed", error: error)
+            keySection.showStatus(error.localizedDescription, isError: true)
             return
         }
-        keyField.text = nil
-        // The preview row and status sit under the keyboard; drop it so they show.
-        keyField.resignFirstResponder()
         ExampleLog.info("\(provider.title): API key saved")
-        showKeyStatus("Key saved.")
+        // A first key is a request to use the provider. Once the user has
+        // moved the toggle either way, saving a key leaves it alone.
+        var status = "Key saved."
+        if !provider.hasStoredToggle {
+            provider.configuration.setEnabled(true)
+            ExampleLog.info("\(provider.title): feature toggle switched on with the first key")
+            status = "Key saved, and \(provider.title) is switched on."
+        }
+        ExampleProviders.providerDidChange(provider, keyChanged: true)
+        keySection.storedKeyDidChange()
+        keySection.showStatus(status)
         refreshStatus()
+    }
+
+    private func confirmKeyDeletion() {
+        let alert = UIAlertController(
+            title: "Delete the \(provider.title) key?",
+            message: "It is removed from the Keychain on this device. The provider's console still lists it.",
+            preferredStyle: .alert
+        )
+        alert.addAction(UIAlertAction(title: "Cancel", style: .cancel))
+        alert.addAction(UIAlertAction(title: "Delete", style: .destructive) { [weak self] _ in self?.deleteKey() })
+        present(alert, animated: true)
     }
 
     private func deleteKey() {
-        provider.configuration.deleteAPIKey()
-        keyField.text = nil
-        keyField.resignFirstResponder()
-        ExampleLog.info("\(provider.title): API key removed")
-        showKeyStatus("Key removed.")
-        refreshStatus()
-    }
-
-    private func promptForCustomModel() {
-        let alert = ExampleModelPicker.makeCustomModelAlert(for: provider) { [weak self] id in
-            guard let self else { return }
-            provider.selectCustomModel(id)
-            ExampleLog.info("\(provider.title): custom model \(id) selected")
-            rebuildModelMenu()
+        // False means the Keychain refused, and the key is still there.
+        guard provider.configuration.deleteAPIKey() else {
+            ExampleLog.error("\(provider.title): the Keychain refused to remove the API key")
+            // Read again: the refusal says something about the item too (a locked device reads as unreadable).
+            ExampleProviders.providerDidChange(provider, keyChanged: true)
+            keySection.showStatus("The Keychain refused to remove the key. Unlock the device and try again.", isError: true)
             refreshStatus()
+            return
         }
-        present(alert, animated: true)
+        ExampleLog.info("\(provider.title): API key removed")
+        ExampleProviders.providerDidChange(provider, keyChanged: true)
+        keySection.storedKeyDidChange()
+        keySection.showStatus("Key removed.")
+        refreshStatus()
     }
 
     private func fetchModels() {
         listTask?.cancel()
         setBusy(true, on: fetchButton)
-        listedModelsTextView.text = "Loading…"
-        listedModelButton.isHidden = true
+        showResult("Loading…")
+        fetchedModelButton.isHidden = true
         ExampleLog.info("\(provider.title): fetching the model list")
-        let selected = provider
-        listTask = Task { [weak self] in
+        // A cancelled task must not touch UI afterwards: a newer fetch owns
+        // the listing and the button by then.
+        listTask = Task { [weak self, provider] in
             do {
-                let models = try await selected.listModels()
+                let models = try await provider.listModels()
                 guard let self, !Task.isCancelled else { return }
-                ExampleLog.info("\(selected.title): the API listed \(models.count) models")
-                listedModelsTextView.text = models.isEmpty ? "No models returned." : models.map(Self.describe).joined(separator: "\n")
-                listedModelButton.menu = UIMenu(children: models.map { model in
-                    UIAction(title: model.id, subtitle: model.displayName == model.id ? nil : model.displayName) { [weak self] _ in
-                        self?.selectListedModel(model.id)
-                    }
-                })
-                listedModelButton.isHidden = models.isEmpty
+                ExampleLog.info("\(provider.title): the API listed \(models.count) models")
+                showListing(models)
                 setBusy(false, on: fetchButton)
             } catch {
                 guard let self, !Task.isCancelled else { return }
-                ExampleLog.error("\(selected.title): the model listing failed: \(error.localizedDescription)")
-                listedModelsTextView.text = "Error: \(error.localizedDescription)"
                 setBusy(false, on: fetchButton)
+                // A cancellation is the caller's doing, never a failure to show.
+                guard !(error is CancellationError) else {
+                    resultTextView.text = nil
+                    return
+                }
+                ExampleLog.error("\(provider.title): the model listing failed", error: error)
+                showResult("Error: \(error.localizedDescription)", isError: true)
             }
         }
     }
 
     /// A listed ID becomes a custom model: the catalog presets are a dated snapshot, the listing is live.
-    private func selectListedModel(_ id: String) {
+    private func selectFetchedModel(_ id: String) {
         provider.selectCustomModel(id)
         ExampleLog.info("\(provider.title): custom model \(id) selected from the listing")
+        ExampleProviders.providerDidChange(provider)
+        modelDidChange()
+    }
+
+    private func modelDidChange() {
+        keySection.showStatus(nil)
         rebuildModelMenu()
         refreshStatus()
     }
 
+    /// The selection posts the change, so the demo pages under this one hear it.
     private func useInDemos() {
         ExampleProviders.selected = provider
+        refreshStatus()
+    }
+
+    /// Off screen the page waits for viewWillAppear, which refreshes everything.
+    @objc private func providersDidChange() {
+        guard view.window != nil else { return }
+        rebuildModelMenu()
         refreshStatus()
     }
 
     // MARK: - UI Updates
 
     private func rebuildModelMenu() {
-        var actions = provider.modelOptions().map { option in
-            UIAction(title: option.title, subtitle: option.subtitle, state: option.isSelected ? .on : .off) { [weak self] _ in
-                guard let self else { return }
-                option.select()
-                ExampleLog.info("\(provider.title): model \(option.title) selected")
-                rebuildModelMenu()
-                refreshStatus()
-            }
+        let elements = ExampleModelPicker.makeModelMenuElements(for: provider, presenter: self) { [weak self] in
+            self?.modelDidChange()
         }
-        actions.append(UIAction(title: "Custom…", state: provider.isCustomModelSelected() ? .on : .off) { [weak self] _ in
-            self?.promptForCustomModel()
-        })
-        modelButton.menu = UIMenu(children: actions)
+        modelButton.menu = UIMenu(children: elements)
         modelButton.configuration?.title = provider.currentModelName()
         modelButton.accessibilityValue = provider.currentModelName()
     }
 
-    private func refreshKeyPreview() {
-        guard case let .stored(key) = provider.configuration.apiKeyStatus() else {
-            isKeyRevealed = false
-            keyPreviewRow.isHidden = true
-            setKeyFieldSecure(true)
+    private func showListing(_ models: [LLMRemoteModel]) {
+        guard !models.isEmpty else {
+            showResult("No models returned.")
             return
         }
-        keyPreviewRow.isHidden = false
-        keyPreviewLabel.text = isKeyRevealed ? key : provider.configuration.maskedAPIKeyDisplay
-        setKeyFieldSecure(!isKeyRevealed)
-        revealButton.configuration?.title = isKeyRevealed ? "Hide" : "Show"
-        revealButton.configuration?.image = UIImage(systemName: isKeyRevealed ? "eye.slash" : "eye")
-        revealButton.accessibilityLabel = isKeyRevealed ? "Hide the stored key" : "Show the stored key"
+        showResult(models.map(ExampleProviderDescriptor.listingLine).joined(separator: "\n"), announcement: "\(models.count) models listed.")
+        var items: [UIMenuElement] = models.prefix(Self.maxFetchedModelMenuItems).map { model in
+            UIAction(title: model.id, subtitle: model.displayName == model.id ? nil : model.displayName) { [weak self] _ in
+                self?.selectFetchedModel(model.id)
+            }
+        }
+        let leftOut = models.count - items.count
+        if leftOut > 0 {
+            items.append(UIAction(title: "\(leftOut) more in the list below", subtitle: "Enter one of them under Model, Custom…", attributes: .disabled) { _ in })
+        }
+        fetchedModelButton.menu = UIMenu(children: items)
+        fetchedModelButton.isHidden = false
     }
 
+    /// One snapshot per refresh (its Keychain answer cached until a key
+    /// changes): the key section, the toggle, the use button, and the
+    /// readout all render from it.
     private func refreshStatus() {
-        refreshKeyPreview()
-        let masked = provider.configuration.maskedAPIKeyDisplay ?? "none"
-        let availability = provider.isAvailable ? "yes" : "no"
+        let state = ExampleProviders.state(of: provider)
+        keySection.update(state.key)
+        enabledSwitch.isOn = state.isEnabled
         statusLabel.text = """
-        Key: \(masked)
+        Key: \(state.keyDescription)
         Model ID: \(provider.client.currentModelID)
-        Available: \(availability)
+        Available: \(state.isAvailable ? "yes" : "no")
         """
         let inUse = ExampleProviders.selected.title == provider.title
-        useButton.isEnabled = !inUse
-        useButton.configuration?.title = inUse ? "In use for the demos" : "Use in the demos"
-    }
-
-    /// Every status refresh lands here; assigning the same value would still reload a focused field's keyboard.
-    private func setKeyFieldSecure(_ secure: Bool) {
-        guard keyField.isSecureTextEntry != secure else { return }
-        keyField.isSecureTextEntry = secure
-    }
-
-    private func showKeyStatus(_ text: String?) {
-        keyStatusLabel.text = text
-        keyStatusLabel.isHidden = text == nil
-    }
-
-    // MARK: - Helpers
-
-    private static func accessDescription(_ provider: ExampleProviderDescriptor) -> String {
-        let access = provider.freeAccess.note ?? "Paid from the first token."
-        return provider.keyHint.isEmpty ? access : "\(access)\nGet a key at \(provider.keyHint)"
-    }
-
-    private static func describe(_ model: LLMRemoteModel) -> String {
-        var line = model.id
-        if let name = model.displayName, name != model.id { line += "  (\(name))" }
-        switch (model.inputTokenLimit, model.outputTokenLimit) {
-        case let (input?, output?): line += "  \(input) in / \(output) out"
-        case let (input?, nil): line += "  \(input) in"
-        case let (nil, output?): line += "  \(output) out"
-        case (nil, nil): break
+        useButton.isEnabled = state.isAvailable && !inUse
+        useButton.configuration?.title = if inUse {
+            "In use for the demos"
+        } else if state.isAvailable {
+            "Use in the demos"
+        } else {
+            "Needs a key and the toggle"
         }
-        return line
     }
 }

@@ -7,7 +7,8 @@
 "openai.error.contentBlocked" = "AI 無法處理此內容。";
 "openai.error.insufficientQuota" = "API 帳戶餘額不足，請到服務商處檢查帳單。";
 "openai.error.invalidAPIKey" = "%@ API 金鑰無效，請在設定中檢查。";
-"openai.error.invalidEndpoint" = "設定的 API 端點無效。";
-"openai.error.invalidRequest" = "服務商拒絕了該請求。";
-"openai.error.modelRetired" = "所選模型已不可用，已重設為預設模型，請重試。";
-"openai.error.serverError" = "AI 伺服器錯誤";
+"openai.error.invalidEndpoint" = "設定的 API 端點無效（%@）。";
+"openai.error.invalidRequest" = "服務商拒絕了該請求（%@）。";
+"openai.error.modelRetired" = "所選模型已不可用（%@），已切換至備用模型，請重試。";
+"openai.error.pinnedModelRetired" = "請求的模型已不可用（%@），所選模型未變更。";
+"openai.error.serverError" = "AI 伺服器錯誤（%d）";

@@ -16,10 +16,14 @@ struct OpenAIResponsesRequest: Encodable {
     let temperature: Double?
     let maxOutputTokens: Int?
     let textFormat: OpenAIResponsesTextFormat?
+    /// Whether OpenAI keeps the response for later retrieval. Always sent:
+    /// the API's own default is to keep it for 30 days.
+    let store: Bool
 
     func encode(to encoder: any Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
         try container.encode(model, forKey: .model)
+        try container.encode(store, forKey: .store)
         try container.encode(input, forKey: .input)
         try container.encodeIfPresent(instructions, forKey: .instructions)
         try container.encodeIfPresent(temperature, forKey: .temperature)
@@ -30,7 +34,7 @@ struct OpenAIResponsesRequest: Encodable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case model, input, instructions, temperature, text
+        case model, input, instructions, temperature, text, store
         case maxOutputTokens = "max_output_tokens"
     }
 }
@@ -126,12 +130,21 @@ struct OpenAIResponsesResponse: Decodable {
         messageContent.first { $0.type == "refusal" }?.refusal
     }
 
+    /// An incomplete response that was not filtered was cut short: by the
+    /// output-token limit ("max_output_tokens") or any limit added since.
     var isTruncated: Bool {
-        status == "incomplete" && incompleteDetails?.reason == "max_output_tokens"
+        status == "incomplete" && !isFiltered
     }
 
     var isFiltered: Bool {
         incompleteDetails?.reason == "content_filter"
+    }
+
+    /// "failed" or "cancelled": the response never completed, and whatever
+    /// output it carries is partial.
+    var failedStatus: String? {
+        guard let status, status == "failed" || status == "cancelled" else { return nil }
+        return status
     }
 }
 
@@ -148,4 +161,30 @@ struct OpenAIResponsesContentItem: Decodable {
 
 struct OpenAIResponsesIncompleteDetails: Decodable {
     let reason: String?
+}
+
+// MARK: - Both Wire Formats
+
+/// The parts of a response body the log lines read, in either wire format:
+/// the response ID and the token counts (Chat Completions says
+/// `prompt_tokens` / `completion_tokens`, the Responses API `input_tokens` /
+/// `output_tokens`).
+struct OpenAIResponseMetadata: Decodable {
+    let id: String?
+    let usage: OpenAIUsage?
+}
+
+/// A response's `usage` object in either wire format.
+struct OpenAIUsage: Decodable {
+    let promptTokens: Int?
+    let completionTokens: Int?
+    let inputTokens: Int?
+    let outputTokens: Int?
+
+    private enum CodingKeys: String, CodingKey {
+        case promptTokens = "prompt_tokens"
+        case completionTokens = "completion_tokens"
+        case inputTokens = "input_tokens"
+        case outputTokens = "output_tokens"
+    }
 }

@@ -9,4 +9,5 @@
 
 import SophonCore
 
+/// The model store specialized for the Claude catalog.
 public typealias AnthropicModelStore = LLMModelStore<AnthropicModel>

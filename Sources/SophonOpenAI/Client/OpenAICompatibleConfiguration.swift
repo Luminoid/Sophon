@@ -11,14 +11,23 @@
 import Foundation
 import SophonCore
 
-/// UserDefaults is documented thread-safe, hence the @unchecked conformance.
-public struct OpenAICompatibleConfiguration<Model: OpenAICompatibleModel>: @unchecked Sendable, LLMProviderConfiguration {
+/// Per-app configuration for an `OpenAICompatibleClient`: Keychain account,
+/// endpoint, defaults keys, model roster, timeouts, and retry policy.
+public struct OpenAICompatibleConfiguration<Model: OpenAICompatibleModel>: Sendable, LLMProviderConfiguration {
+    /// Keychain account the API key is stored under. Region variants of one
+    /// provider each need their own.
     public var keychainAccount: String
+    /// Where requests go, and in which dialect.
     public var endpoint: OpenAIEndpoint
+    /// UserDefaults key of the user's feature toggle.
     public var enabledDefaultsKey: String
+    /// UserDefaults key of the selected model's storage key.
     public var modelDefaultsKey: String
+    /// UserDefaults key of a custom model ID.
     public var customModelDefaultsKey: String
-    public var defaults: UserDefaults
+    /// `UserDefaults` is documented thread-safe but not marked `Sendable`, so
+    /// this one property opts out of the check; the rest stay checked.
+    public nonisolated(unsafe) var defaults: UserDefaults
     /// Model for new installs with no stored selection. Defaults to the
     /// catalog's `recommendedDefault`, so a Sophon update moves it.
     public var defaultModel: Model
@@ -34,14 +43,19 @@ public struct OpenAICompatibleConfiguration<Model: OpenAICompatibleModel>: @unch
     public var requestTimeout: TimeInterval
     /// Overall ceiling for a single request including the upload (seconds).
     public var resourceTimeout: TimeInterval
+    /// How failed requests are retried unless a call names its own policy.
     public var retryPolicy: LLMRetryPolicy
     /// Cap on images per request; `encodeImages` drops extras with a warning log.
     public var maxImages: Int
+    /// Whether the Responses API keeps each response for later retrieval
+    /// (`store`). Off by default: the API's own default keeps responses for
+    /// 30 days, and nothing in Sophon reads them back. No effect on Chat
+    /// Completions endpoints.
+    public var storesResponses: Bool
     /// App attribution some gateways ask for (OpenRouter's `X-Title`); sent only when set.
     public var appName: String?
     /// App attribution some gateways ask for (OpenRouter's `HTTP-Referer`); sent only when set.
     public var appURL: URL?
-    public var logHandler: SophonLogHandler
 
     public init(
         keychainAccount: String,
@@ -58,9 +72,9 @@ public struct OpenAICompatibleConfiguration<Model: OpenAICompatibleModel>: @unch
         resourceTimeout: TimeInterval = 180,
         retryPolicy: LLMRetryPolicy = .default,
         maxImages: Int = 6,
+        storesResponses: Bool = false,
         appName: String? = nil,
-        appURL: URL? = nil,
-        logHandler: @escaping SophonLogHandler = SophonLog.defaultHandler
+        appURL: URL? = nil
     ) {
         self.keychainAccount = keychainAccount
         self.endpoint = endpoint
@@ -76,9 +90,9 @@ public struct OpenAICompatibleConfiguration<Model: OpenAICompatibleModel>: @unch
         self.resourceTimeout = resourceTimeout
         self.retryPolicy = retryPolicy
         self.maxImages = maxImages
+        self.storesResponses = storesResponses
         self.appName = appName
         self.appURL = appURL
-        self.logHandler = logHandler
     }
 
     /// The model store this configuration describes.

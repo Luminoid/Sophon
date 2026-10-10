@@ -8,6 +8,7 @@
 
 import Foundation
 import SophonCore
+import SophonTestSupport
 import Testing
 
 private enum FakeModel: LLMModelPreset {
@@ -22,7 +23,8 @@ private enum FakeModel: LLMModelPreset {
     static let allStandardCases: [Self] = [.alpha, .beta, .gamma, .legacy, .loopA, .loopB]
     static let recommendedDefault: Self = .beta
     static let recommendedFallback: Self = .alpha
-    static let freeAccess: LLMProviderFreeAccess = .none
+    static let freeAccess: LLMProviderFreeAccess = .permanentTier(note: "test")
+    static let verifiedOn = LLMModelInfo.day(2026, 9, 23)
 
     var customModelID: String? {
         if case let .custom(id) = self { return id }
@@ -60,12 +62,7 @@ private enum FakeModel: LLMModelPreset {
 
 struct LLMModelStoreTests {
     private static func makeDefaults() -> UserDefaults {
-        let name = "SophonCoreTests." + UUID().uuidString
-        guard let defaults = UserDefaults(suiteName: name) else {
-            preconditionFailure("Could not create UserDefaults suite \(name)")
-        }
-        defaults.removePersistentDomain(forName: name)
-        return defaults
+        LLMTestSupport.makeDefaults()
     }
 
     private static func makeStore(
@@ -132,13 +129,33 @@ struct LLMModelStoreTests {
     }
 
     @Test
+    func `A custom ID naming an offered preset resolves to that preset`() {
+        let defaults = Self.makeDefaults()
+        let store = Self.makeStore(defaults: defaults)
+
+        store.select(.custom(" fake-gamma\n"))
+        #expect(defaults.string(forKey: "test.model") == "gamma")
+        #expect(store.current == .gamma)
+
+        // A custom ID stored before this rule is read back as the preset too.
+        defaults.set("custom", forKey: "test.model")
+        defaults.set("fake-beta", forKey: "test.customModel")
+        #expect(store.current == .beta)
+
+        // Outside the roster the typed ID stays custom: no successor walk undoes it.
+        store.select(.custom("fake-legacy"))
+        #expect(defaults.string(forKey: "test.model") == "custom")
+        #expect(store.current == .custom("fake-legacy"))
+    }
+
+    @Test
     func `current never returns a preset outside the app's roster`() {
-        // Fallback outside the roster: an unknown key resolves to the first offered preset.
+        // Fallback outside the roster: an unknown key resolves to the app's default, which is offered.
         let unknown = Self.makeDefaults()
         unknown.set("nope", forKey: "test.model")
         #expect(Self.makeStore(defaults: unknown, fallbackModel: .alpha, availableModels: [.beta, .gamma]).current == .beta)
 
-        // Default outside the roster: a fresh install gets the first offered preset.
+        // Default outside the roster: a fresh install gets an offered preset.
         #expect(Self.makeStore(defaults: Self.makeDefaults(), availableModels: [.gamma]).current == .gamma)
 
         // A pruned model whose chain ends outside the roster lands on an offered preset too.
@@ -149,6 +166,146 @@ struct LLMModelStoreTests {
         // An empty roster cannot substitute anything and hands back the fallback itself.
         #expect(Self.makeStore(defaults: unknown, fallbackModel: .alpha, availableModels: []).current == .alpha)
         #expect(Self.makeStore(defaults: Self.makeDefaults(), availableModels: []).current == .beta)
+    }
+
+    @Test
+    func `A stand-in prefers the free tier over the first preset in the roster`() {
+        // Rosters list the flagship first; a silent substitution must not land on it.
+        let store = Self.makeStore(defaults: Self.makeDefaults(), availableModels: [.gamma, .alpha])
+        #expect(store.current == .alpha)
+
+        // A deprecated preset never stands in while a served one is offered.
+        let withLegacy = Self.makeStore(defaults: Self.makeDefaults(), availableModels: [.legacy, .gamma])
+        #expect(withLegacy.current == .gamma)
+    }
+
+    // MARK: - Fallback
+
+    @Test
+    func `The resolved fallback is the configured one when the app offers it`() {
+        let defaults = Self.makeDefaults()
+        defaults.set("gamma", forKey: "test.model")
+        let store = Self.makeStore(defaults: defaults)
+        #expect(store.resolvedFallback == .alpha)
+
+        let custom = Self.makeStore(defaults: defaults, fallbackModel: .custom("safe-model"), availableModels: [.gamma])
+        #expect(custom.resolvedFallback == .custom("safe-model"), "a custom ID always counts as offered")
+    }
+
+    @Test
+    func `A selection that is the fallback itself falls back to another preset`() {
+        // The user picked the configured fallback, and it is the model that just failed.
+        let defaults = Self.makeDefaults()
+        defaults.set("alpha", forKey: "test.model")
+        let store = Self.makeStore(defaults: defaults)
+        #expect(store.current == .alpha)
+        #expect(store.resolvedFallback == .beta, "the app's default, not the model that failed")
+
+        store.resetToFallback()
+        #expect(store.current == .beta)
+        #expect(store.resolvedFallback == .alpha, "from the default, the configured fallback is next")
+
+        // With nothing else offered there is nothing to switch to.
+        let alone = Self.makeStore(defaults: defaults, availableModels: [.beta])
+        #expect(alone.current == .beta)
+        #expect(alone.resolvedFallback == .beta)
+    }
+
+    @Test
+    func `A fallback outside the roster resolves to an offered preset other than the failing one`() {
+        // The selection (the app's default, beta) is the model that just failed.
+        let store = Self.makeStore(defaults: Self.makeDefaults(), fallbackModel: .alpha, availableModels: [.beta, .gamma])
+        #expect(store.current == .beta)
+        #expect(store.resolvedFallback == .gamma)
+
+        // With another selection failing, the app's default is the first choice.
+        let defaults = Self.makeDefaults()
+        defaults.set("gamma", forKey: "test.model")
+        let other = Self.makeStore(defaults: defaults, fallbackModel: .alpha, availableModels: [.beta, .gamma])
+        #expect(other.resolvedFallback == .beta)
+    }
+
+    @Test
+    func `resetToFallback persists an offered preset when the fallback is outside the roster`() {
+        let defaults = Self.makeDefaults()
+        defaults.set("gamma", forKey: "test.model")
+        let store = Self.makeStore(defaults: defaults, fallbackModel: .legacy, availableModels: [.gamma, .alpha])
+
+        store.resetToFallback()
+        #expect(defaults.string(forKey: "test.model") == "alpha")
+        #expect(store.current == .alpha)
+    }
+
+    // MARK: - Retirement
+
+    @Test
+    func `A retired selection resets to the fallback and is remembered`() {
+        let store = Self.makeStore(defaults: Self.makeDefaults())
+        var retired: Set<String> = []
+
+        #expect(store.recordRetirement(of: "fake-beta", retired: &retired) == .reset(to: .alpha))
+        #expect(store.current == .alpha)
+        #expect(retired == ["fake-beta"])
+    }
+
+    @Test
+    func `When the default and the fallback are both retired the selection does not swap back`() {
+        // Default beta fails, the selection moves to alpha, then alpha fails too.
+        let store = Self.makeStore(defaults: Self.makeDefaults())
+        var retired: Set<String> = []
+        _ = store.recordRetirement(of: "fake-beta", retired: &retired)
+
+        #expect(store.recordRetirement(of: "fake-alpha", retired: &retired) == .reset(to: .gamma), "not back to beta, which failed a moment ago")
+        #expect(store.current == .gamma)
+
+        // With nothing left, the selection stays where it is.
+        #expect(store.recordRetirement(of: "fake-gamma", retired: &retired) == .reset(to: .gamma))
+        #expect(store.current == .gamma)
+        #expect(store.resolvedFallback(avoiding: retired) == .gamma)
+    }
+
+    @Test
+    func `A 404 for a model an earlier call already moved off is not a pinned model`() {
+        let store = Self.makeStore(defaults: Self.makeDefaults())
+        var retired: Set<String> = []
+        _ = store.recordRetirement(of: "fake-beta", retired: &retired)
+
+        // A second call built its request for beta before the reset landed.
+        #expect(store.recordRetirement(of: "fake-beta", retired: &retired) == .alreadyReset)
+        #expect(store.current == .alpha, "the selection is not moved a second time")
+    }
+
+    @Test
+    func `A 404 for a model the selection never named leaves it alone`() {
+        let store = Self.makeStore(defaults: Self.makeDefaults())
+        var retired: Set<String> = []
+
+        #expect(store.recordRetirement(of: "pinned-model", retired: &retired) == .pinned)
+        #expect(store.current == .beta)
+        #expect(retired.isEmpty)
+    }
+
+    @Test
+    func `Applying a retirement writes the one warning each outcome calls for`() {
+        let store = Self.makeStore(defaults: Self.makeDefaults(), availableModels: [.beta, .alpha])
+        var retired: Set<String> = []
+        let recorder = LLMLogRecorder()
+        func apply(_ failing: String) -> LLMModelStore<FakeModel>.RetirementOutcome {
+            recorder.record {
+                store.applyRetirement(of: failing, retired: &retired, providerName: "Fake", verdict: "returned 404 (retired)", category: .core)
+            }
+        }
+
+        #expect(apply("pinned-model") == .pinned)
+        #expect(apply("fake-beta") == .reset(to: .alpha))
+        #expect(apply("fake-beta") == .alreadyReset)
+        #expect(apply("fake-alpha") == .reset(to: .alpha), "nothing else is offered")
+        #expect(recorder.messages(at: .warning) == [
+            "Fake model 'pinned-model' returned 404 (retired); the stored selection 'fake-beta' is kept",
+            "Fake model 'fake-beta' returned 404 (retired); reset selection to fake-alpha",
+            "Fake model 'fake-beta' returned 404 (retired); an earlier call already moved the selection to fake-alpha",
+            "Fake model 'fake-alpha' returned 404 (retired); no other model is offered, so the selection is kept",
+        ])
     }
 
     // MARK: - Persistence
@@ -164,6 +321,20 @@ struct LLMModelStoreTests {
         store.select(.custom("my-model"))
         #expect(defaults.string(forKey: "test.model") == "custom")
         #expect(defaults.string(forKey: "test.customModel") == "my-model")
+    }
+
+    @Test
+    func `A pasted custom ID is stored and read back trimmed`() {
+        let defaults = Self.makeDefaults()
+        let store = Self.makeStore(defaults: defaults)
+
+        store.select(.custom(" gpt-x\n"))
+        #expect(defaults.string(forKey: "test.customModel") == "gpt-x")
+        #expect(store.current == .custom("gpt-x"))
+
+        // A value an earlier version stored untrimmed is trimmed on the way out.
+        defaults.set("  my-model \n", forKey: "test.customModel")
+        #expect(store.current.modelID == "my-model")
     }
 
     @Test
@@ -203,5 +374,64 @@ struct LLMModelStoreTests {
         #expect(FakeModel.from(storageKey: "custom") == nil)
         #expect(FakeModel.custom("x").isCustom)
         #expect(FakeModel.custom("x").displayName == "x")
+    }
+
+    // MARK: - Substitution Notice
+
+    @Test
+    func `A stored model that resolves to another logs one notice naming both IDs`() {
+        let defaults = Self.makeDefaults()
+        // A key of its own: `once` remembers a substitution for the life of the process.
+        let key = "test.model.notice.\(UUID().uuidString)"
+        let store = LLMModelStore<FakeModel>(
+            defaults: defaults,
+            modelDefaultsKey: key,
+            customModelDefaultsKey: "test.customModel",
+            defaultModel: .beta,
+            fallbackModel: .alpha,
+            availableModels: [.alpha, .beta, .gamma]
+        )
+        store.select(.legacy)
+        let recorder = LLMLogRecorder()
+        recorder.record {
+            #expect(store.current == .alpha)
+            #expect(store.current == .alpha)
+        }
+        let notices = recorder.entries(at: .notice)
+        #expect(notices.count == 1, "logged once per pair, not on every read")
+        #expect(notices.first?.category == "Models")
+        #expect(notices.first?.message == "\(key): using fake-alpha in place of fake-legacy; the stored model is not offered (successor chain or stand-in)")
+    }
+
+    @Test
+    func `A stored model the app offers resolves silently`() {
+        let defaults = Self.makeDefaults()
+        let store = Self.makeStore(defaults: defaults)
+        store.select(.gamma)
+        let recorder = LLMLogRecorder()
+        recorder.record {
+            #expect(store.current == .gamma)
+        }
+        #expect(recorder.entries.isEmpty)
+    }
+
+    @Test
+    func `An unknown storage key logs which key fell back`() {
+        let defaults = Self.makeDefaults()
+        let key = "test.model.unknown.\(UUID().uuidString)"
+        defaults.set("no-such-model", forKey: key)
+        let store = LLMModelStore<FakeModel>(
+            defaults: defaults,
+            modelDefaultsKey: key,
+            customModelDefaultsKey: "test.customModel",
+            defaultModel: .beta,
+            fallbackModel: .alpha,
+            availableModels: [.alpha, .beta]
+        )
+        let recorder = LLMLogRecorder()
+        recorder.record {
+            #expect(store.current == .alpha)
+        }
+        #expect(recorder.messages(at: .notice) == ["\(key): using fake-alpha in place of storage key 'no-such-model'; the stored key names no known model (successor chain or stand-in)"])
     }
 }

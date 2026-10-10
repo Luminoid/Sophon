@@ -5,8 +5,11 @@
 
 "gemini.error.apiKeyMissing" = "未設定 Gemini API 金鑰，請在設定中新增。";
 "gemini.error.contentBlocked" = "Gemini 無法分析此內容。";
+"gemini.error.dailyQuotaExceeded" = "此 API 金鑰所屬專案已用完該模型今日的 Gemini 請求額度，額度將於太平洋時間午夜重設，設定帳單後可提高上限。";
 "gemini.error.invalidAPIKey" = "Gemini API 金鑰無效，請在設定中檢查。";
-"gemini.error.invalidModelID" = "所選 Gemini 模型 ID 無效，請在設定中檢查模型選擇。";
-"gemini.error.invalidRequest" = "Gemini 拒絕了該請求。";
-"gemini.error.modelRetired" = "所選 Gemini 模型已不可用，已重設為預設模型，請重試。";
-"gemini.error.serverError" = "Gemini 伺服器錯誤";
+"gemini.error.invalidEndpoint" = "設定的 Gemini API 端點無效（%@）。";
+"gemini.error.invalidModelID" = "所選 Gemini 模型 ID 無效（%@），請在設定中檢查模型選擇。";
+"gemini.error.invalidRequest" = "Gemini 拒絕了該請求（%@）。";
+"gemini.error.modelRetired" = "所選 Gemini 模型已不可用（%@），已切換至備用模型，請重試。";
+"gemini.error.pinnedModelRetired" = "請求的 Gemini 模型已不可用（%@），所選模型未變更。";
+"gemini.error.serverError" = "Gemini 伺服器錯誤（%d）";

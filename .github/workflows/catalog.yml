@@ -1,0 +1,30 @@
+name: Catalog staleness
+
+# Model catalogs are dated snapshots. This run compares their lifecycle dates
+# with the calendar once a week, so a passed shutdown surfaces on its own
+# schedule instead of failing whichever pull request happens to land that day.
+on:
+  schedule:
+    - cron: "0 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  staleness:
+    name: Catalog dates against today
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      # The same Xcode as the blocking CI lanes: the suites need its Swift Testing.
+      - uses: ./.github/actions/select-xcode
+      - name: Catalog check
+        run: |
+          swift --version
+          make catalog-check

@@ -18,10 +18,23 @@ public enum LLMDecoding {
     }
 
     /// Decodes a `[String]`, falling back to a single string (or comma-separated string)
-    /// when the LLM returns one. Drops null literals and empty entries. Returns nil if no
-    /// usable entries remain.
+    /// when the LLM returns one. Drops null literals, empty entries, and elements that are
+    /// not strings (a JSON null or number among them). Returns nil if no usable entries remain.
     public static func stringArray<K: CodingKey>(from container: KeyedDecodingContainer<K>, key: K) -> [String]? {
-        if let array = try? container.decodeIfPresent([String].self, forKey: key) {
+        if var elements = try? container.nestedUnkeyedContainer(forKey: key) {
+            // Element by element: one JSON null or number among the strings
+            // must not cost the caller the whole array.
+            var array: [String] = []
+            while !elements.isAtEnd {
+                let index = elements.currentIndex
+                if let string = try? elements.decode(String.self) {
+                    array.append(string)
+                } else if (try? elements.decodeNil()) != true {
+                    _ = try? elements.decode(SkippedValue.self)
+                }
+                // A decoder that could not move past the element would spin here forever.
+                guard elements.currentIndex > index else { break }
+            }
             let cleaned = array
                 .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
                 .filter { !$0.isEmpty && !isNullLiteral($0) }
@@ -44,9 +57,10 @@ public enum LLMDecoding {
         // Float → Int (handles "7.0" as JSON number)
         if let value = try? container.decode(Double.self, forKey: key) { return truncatedInt(value) }
         if let string = try? container.decode(String.self, forKey: key), !isNullLiteral(string) {
+            let trimmed = string.trimmingCharacters(in: .whitespacesAndNewlines)
             // Try direct int parse, then float parse with truncation (handles "7.0" as string)
-            if let intVal = Int(string) { return intVal }
-            if let doubleVal = Double(string) { return truncatedInt(doubleVal) }
+            if let intVal = Int(trimmed) { return intVal }
+            if let doubleVal = Double(trimmed) { return truncatedInt(doubleVal) }
         }
         return nil
     }
@@ -64,7 +78,7 @@ public enum LLMDecoding {
         if let v = try? container.decode(Double.self, forKey: key) {
             value = v
         } else if let string = try? container.decode(String.self, forKey: key), !isNullLiteral(string) {
-            value = Double(string.replacingOccurrences(of: "$", with: "").trimmingCharacters(in: .whitespaces))
+            value = Double(string.replacingOccurrences(of: "$", with: "").trimmingCharacters(in: .whitespacesAndNewlines))
         }
         guard let value, value.isFinite else { return nil }
         return value
@@ -80,8 +94,8 @@ public enum LLMDecoding {
         if let v = try? container.decode(Float.self, forKey: key) {
             value = v
         } else if let string = try? container.decode(String.self, forKey: key), !isNullLiteral(string) {
-            // Strip trailing "%" if present (e.g. "85%")
-            let cleaned = string.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: "%", with: "")
+            // Strip the "%" first, then the whitespace, so "85 %" parses like "85%".
+            let cleaned = string.replacingOccurrences(of: "%", with: "").trimmingCharacters(in: .whitespacesAndNewlines)
             value = Float(cleaned)
         }
         guard var v = value, v.isFinite else { return nil }
@@ -92,7 +106,13 @@ public enum LLMDecoding {
 
     /// Whether a string is one of the null literals LLMs emit in place of JSON `null`.
     public static func isNullLiteral(_ string: String) -> Bool {
-        let lowered = string.lowercased().trimmingCharacters(in: .whitespaces)
+        let lowered = string.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
         return lowered == "null" || lowered == "none" || lowered == "n/a" || lowered.isEmpty
+    }
+
+    /// Decodes from any JSON value, to step an unkeyed container past an
+    /// element that is not the type being collected.
+    private struct SkippedValue: Decodable {
+        init(from _: any Decoder) throws {}
     }
 }

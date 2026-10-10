@@ -10,12 +10,65 @@
 import Foundation
 import SophonCore
 import SophonGemini
+import SophonTestSupport
 import Testing
 
 struct GeminiCatalogTests {
+    /// Exhaustive on purpose, with no `default`: a preset added to the enum stops
+    /// this file from compiling until it is listed here, which is the moment
+    /// to add it to `allStandardCases` and to the storage keys below.
+    private static func isPreset(_ model: GeminiModel) -> Bool {
+        switch model {
+        case .gemini25FlashLite, .gemini25Flash, .gemini25Pro, .gemini3Flash, .gemini31FlashLite,
+             .gemini31Pro, .gemini35FlashLite, .gemini35Flash, .gemini36Flash, .gemini37Flash,
+             .gemini38Flash:
+            true
+        case .custom:
+            false
+        }
+    }
+
     @Test
     func `Catalog audit is clean`() {
-        #expect(LLMCatalogAudit.violations(in: GeminiModel.self).isEmpty)
+        #expect(LLMCatalogAudit.violations(in: GeminiModel.self) == [])
+        #expect(GeminiModel.verifiedOn == LLMModelInfo.day(2026, 10, 10))
+    }
+
+    /// Consumer apps persist these. A key may join the end of the list; none
+    /// may change or leave.
+    @Test
+    func `Storage keys are append-only`() {
+        #expect(GeminiModel.allStandardCases.map(\.storageKey) == [
+            "gemini25FlashLite", "gemini25Flash", "gemini25Pro", "gemini3Flash", "gemini31FlashLite",
+            "gemini31Pro", "gemini35FlashLite", "gemini35Flash", "gemini36Flash", "gemini37Flash",
+            "gemini38Flash",
+        ])
+        #expect(GeminiModel.allStandardCases.allSatisfy(Self.isPreset))
+        #expect(!Self.isPreset(.custom("gemini-9-ultra")))
+    }
+
+    /// Google names no replacement for gemini-2.5-pro (3.1 Pro is named only
+    /// for the retired 2.5 Pro preview IDs), so 2.5 Pro walks to the newest
+    /// free Flash model and no edge leaves the free tier. A new edge here is a
+    /// decision to make on purpose.
+    @Test
+    func `No successor edge leaves the free tier`() {
+        #expect(LLMCatalogAudit.freeToPaidSuccessors(in: GeminiModel.self) == [])
+        #expect(GeminiModel.gemini25Pro.successor == .gemini38Flash)
+    }
+
+    @Test
+    func `The introductory Flash price carries its end date`() {
+        let end = LLMModelInfo.day(2026, 12, 31)
+        for preset in [GeminiModel.gemini36Flash, .gemini37Flash, .gemini38Flash] {
+            #expect(preset.info.pricing?.validThrough == end)
+        }
+        #expect(GeminiModel.gemini35Flash.info.pricing?.validThrough == nil)
+        let inNovember = LLMCatalogAudit.upcomingChanges(in: GeminiModel.self, asOf: LLMModelInfo.day(2026, 11, 15))
+        #expect(inNovember.contains("gemini-3.8-flash: its price holds through 2026-12-31"))
+        #expect(LLMCatalogAudit.staleness(in: GeminiModel.self, asOf: LLMModelInfo.day(2026, 12, 31), maxVerificationAgeDays: 365) == [], "the last day still has the price")
+        let inJanuary = LLMCatalogAudit.staleness(in: GeminiModel.self, asOf: LLMModelInfo.day(2027, 1, 2), maxVerificationAgeDays: 365)
+        #expect(inJanuary.contains("gemini-3.8-flash: its price held through 2026-12-31; record the new one"))
     }
 
     /// Users bring their own key, so the out-of-box models must work on a free
@@ -36,6 +89,8 @@ struct GeminiCatalogTests {
         let current = GeminiModel.current
         #expect(!current.contains(.gemini3Flash))
         #expect(!current.contains(.gemini31FlashLite))
+        #expect(!current.contains(.gemini35Flash), "deprecated 2026-10-08, routed to 3.6 Flash")
+        #expect(!current.contains(.gemini37Flash), "deprecated 2026-10-08, routed to 3.8 Flash")
         #expect(!current.contains(.gemini25Flash), "the 2.5 family answers only projects that used it before 2026-09-18")
         #expect(current.contains(.gemini31Pro))
         #expect(current.contains(.gemini38Flash))
@@ -43,7 +98,7 @@ struct GeminiCatalogTests {
 
     @Test
     func `Generation and tier filters match the documented rosters`() {
-        #expect(GeminiModel.current(minimumGeneration: 3) == [.gemini31Pro, .gemini35FlashLite, .gemini35Flash, .gemini36Flash, .gemini37Flash, .gemini38Flash])
+        #expect(GeminiModel.current(minimumGeneration: 3) == [.gemini31Pro, .gemini35FlashLite, .gemini36Flash, .gemini38Flash])
         #expect(!GeminiModel.currentFreeTier.contains(.gemini31Pro))
         #expect(GeminiModel.currentFreeTier.contains(.gemini38Flash))
     }
@@ -53,13 +108,33 @@ struct GeminiCatalogTests {
         #expect(GeminiModel.gemini31FlashLite.info.lifecycle == .deprecated(shutdown: LLMModelInfo.day(2027, 5, 7)))
         #expect(GeminiModel.gemini3Flash.info.lifecycle == .deprecated(shutdown: nil))
         #expect(GeminiModel.gemini25Pro.info.lifecycle == .deprecated(shutdown: nil))
+        #expect(GeminiModel.gemini35Flash.info.lifecycle == .deprecated(shutdown: nil))
+        #expect(GeminiModel.gemini37Flash.info.lifecycle == .deprecated(shutdown: nil))
         #expect(GeminiModel.gemini36Flash.info.releaseDate == LLMModelInfo.day(2026, 7, 21))
         #expect(GeminiModel.gemini38Flash.info.lifecycle == .current)
     }
 
+    /// Since 3.6 Flash and 3.5 Flash-Lite, Google ignores `temperature`,
+    /// `top_p`, and `top_k` and warns that later generations answer them with
+    /// a 400, so those presets (and 3.5 Flash, now served by 3.6 Flash) are
+    /// sent none.
+    @Test
+    func `Sampling parameters are flagged per model generation`() {
+        let ignoring: [GeminiModel] = [.gemini35FlashLite, .gemini35Flash, .gemini36Flash, .gemini37Flash, .gemini38Flash]
+        for preset in ignoring {
+            #expect(!preset.info.supportsTemperature, "\(preset.modelID) ignores sampling parameters")
+        }
+        for preset in GeminiModel.allStandardCases where !ignoring.contains(preset) {
+            #expect(preset.info.supportsTemperature, "\(preset.modelID) still takes a temperature")
+        }
+        #expect(!GeminiModel.recommendedDefault.info.supportsTemperature)
+        #expect(!GeminiModel.recommendedFallback.info.supportsTemperature)
+        #expect(!GeminiModel.custom("gemini-9-ultra").info.supportsTemperature, "nothing is known about a custom ID")
+    }
+
     @Test
     func `A keychain-only configuration lets Sophon pick the models`() {
-        let configuration = GeminiClientConfiguration(keychainAccount: "com.sophon.tests.catalog")
+        let configuration = GeminiClientConfiguration(keychainAccount: "com.sophon.tests.catalog", defaults: LLMTestSupport.makeDefaults())
         #expect(configuration.defaultModel == .recommendedDefault)
         #expect(configuration.fallbackModel == .recommendedFallback)
         #expect(configuration.availableModels == GeminiModel.current)
@@ -72,5 +147,26 @@ struct GeminiCatalogTests {
         #expect(custom.modelID == "gemini-9-ultra")
         #expect(custom.storageKey == "custom")
         #expect(!custom.isDeprecated)
+    }
+}
+
+/// Compares the catalog with today's date, so it runs only where that is
+/// wanted: `make catalog-check` and the scheduled workflow set the variable.
+/// What needs an edit fails the run; what is merely coming is a warning.
+@Suite(.enabled(if: ProcessInfo.processInfo.environment["SOPHON_CATALOG_CLOCK"] == "1"))
+struct GeminiCatalogStalenessTests {
+    private func check<Model: LLMModelPreset>(_: Model.Type, named name: String) {
+        let today = Date()
+        for finding in LLMCatalogAudit.staleness(in: Model.self, asOf: today) {
+            Issue.record("\(name): \(finding)")
+        }
+        for change in LLMCatalogAudit.upcomingChanges(in: Model.self, asOf: today) {
+            Issue.record("\(name): \(change)", severity: .warning)
+        }
+    }
+
+    @Test
+    func `The Gemini catalog is fresh today`() {
+        check(GeminiModel.self, named: "Gemini")
     }
 }

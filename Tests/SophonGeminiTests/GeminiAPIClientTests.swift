@@ -13,7 +13,7 @@ import Testing
 
 @MainActor
 struct GeminiAPIClientTests {
-    private let client = GeminiAPIClient(configuration: TestSupport.makeConfiguration())
+    private let client = GeminiAPIClient(configuration: GeminiTestSupport.makeConfiguration())
 
     private struct TestResult: Decodable {
         let name: String
@@ -97,7 +97,7 @@ struct GeminiAPIClientTests {
             caught = error
         } catch {}
 
-        guard let caught, case let .serverError(code) = caught, code == 500 else {
+        guard let caught, case let .serverError(code, _) = caught, code == 500 else {
             Issue.record("Expected serverError(500), got \(String(describing: caught))")
             return
         }
@@ -180,6 +180,23 @@ struct GeminiAPIClientTests {
 
         let config = try generationConfig(of: request)
         #expect(config["temperature"] as? Double == 0.5)
+    }
+
+    /// Google documents temperature as ignored from 3.6 Flash and 3.5
+    /// Flash-Lite on, and as a 400 in later generations.
+    @Test
+    func `Temperature is sent only for models that take it`() throws {
+        let pro = try generationConfig(of: client.buildRequest(promptText: "P", apiKey: "k", modelID: "gemini-3.1-pro-preview", temperature: 0.4))
+        #expect(pro["temperature"] as? Double == 0.4)
+
+        let flash = try generationConfig(of: client.buildRequest(promptText: "P", apiKey: "k", modelID: "gemini-3.8-flash", temperature: 0.4))
+        #expect(flash["temperature"] == nil)
+
+        let multiTurn = try generationConfig(of: client.buildMultiTurnRequest(contents: [], apiKey: "k", modelID: "gemini-3.8-flash"))
+        #expect(multiTurn["temperature"] == nil)
+
+        let custom = try generationConfig(of: client.buildRequest(promptText: "P", apiKey: "k", modelID: "gemini-9-ultra", temperature: 0.4))
+        #expect(custom["temperature"] == nil, "a custom ID may be a model that rejects it")
     }
 
     @Test

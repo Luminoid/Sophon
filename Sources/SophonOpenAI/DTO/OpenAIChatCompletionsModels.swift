@@ -136,6 +136,25 @@ struct OpenAIJSONSchemaEnvelope: Encodable {
 
 struct OpenAIChatResponse: Decodable {
     let choices: [OpenAIChatChoice]?
+    /// An upstream failure reported in a 2xx body.
+    let error: OpenAIChatBodyError?
+
+    init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        choices = try container.decodeIfPresent([OpenAIChatChoice].self, forKey: .choices)
+        // An error in a shape this does not know must not cost the choices.
+        error = (try? container.decodeIfPresent(OpenAIChatBodyError.self, forKey: .error)) ?? nil
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case choices, error
+    }
+
+    /// The failure a 2xx body reports, top-level or on the first choice
+    /// (OpenRouter documents both for a provider that failed upstream).
+    var bodyError: OpenAIChatBodyError? {
+        error ?? choices?.first?.error
+    }
 
     /// The first choice's text, joined from a string or array `content`.
     var extractedText: String? {
@@ -152,17 +171,71 @@ struct OpenAIChatResponse: Decodable {
         choices?.first?.finishReason
     }
 
-    var isTruncated: Bool { finishReason == "length" }
-    var isFiltered: Bool { finishReason == "content_filter" }
+    /// "length" everywhere; Mistral adds "model_length" for the context limit.
+    var isTruncated: Bool { Self.truncatedFinishReasons.contains(finishReason ?? "") }
+    /// "content_filter" everywhere; Zhipu says "sensitive".
+    var isFiltered: Bool { Self.filteredFinishReasons.contains(finishReason ?? "") }
+
+    /// A finish reason with which the provider reports that generation broke
+    /// off on its side ("error", Zhipu's "network_error", DeepSeek's
+    /// "insufficient_system_resource") or handed the turn to a tool call
+    /// nobody asked for ("tool_calls", the older "function_call"): whatever
+    /// text came with it is partial.
+    var failedFinishReason: String? {
+        guard let finishReason, Self.failedFinishReasons.contains(finishReason) else { return nil }
+        return finishReason
+    }
+
+    private static let truncatedFinishReasons: Set<String> = ["length", "model_length"]
+    private static let filteredFinishReasons: Set<String> = ["content_filter", "sensitive"]
+    private static let failedFinishReasons: Set<String> = ["error", "network_error", "insufficient_system_resource", "tool_calls", "function_call"]
 }
 
 struct OpenAIChatChoice: Decodable {
     let message: OpenAIChatResponseMessage?
     let finishReason: String?
+    /// An upstream failure on this choice.
+    let error: OpenAIChatBodyError?
+
+    init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        message = try container.decodeIfPresent(OpenAIChatResponseMessage.self, forKey: .message)
+        finishReason = try container.decodeIfPresent(String.self, forKey: .finishReason)
+        error = (try? container.decodeIfPresent(OpenAIChatBodyError.self, forKey: .error)) ?? nil
+    }
 
     private enum CodingKeys: String, CodingKey {
-        case message
+        case message, error
         case finishReason = "finish_reason"
+    }
+}
+
+/// `{"code": 502, "message": "..."}` inside a 2xx body. The code is an HTTP
+/// status on OpenRouter; one that is no number (or a bare string error)
+/// counts as 500, as Gemini's in-body errors do.
+struct OpenAIChatBodyError: Decodable {
+    let code: Int
+    let message: String?
+
+    init(from decoder: any Decoder) throws {
+        if let text = try? decoder.singleValueContainer().decode(String.self) {
+            code = 500
+            message = text
+            return
+        }
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        message = (try? container.decodeIfPresent(String.self, forKey: .message)) ?? nil
+        if let number = try? container.decodeIfPresent(Int.self, forKey: .code) {
+            code = number
+        } else if let string = try? container.decodeIfPresent(String.self, forKey: .code), let number = Int(string) {
+            code = number
+        } else {
+            code = 500
+        }
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case code, message
     }
 }
 

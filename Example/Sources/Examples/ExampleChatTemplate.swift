@@ -8,8 +8,6 @@
 //  compared across them.
 //
 
-import Foundation
-
 struct ExampleChatTemplate {
     let title: String
     /// The catch, shown in the menu next to the title.

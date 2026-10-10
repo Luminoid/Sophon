@@ -2,9 +2,9 @@
 //  AnthropicErrorBody.swift
 //  SophonAnthropic
 //
-//  Decoding of the Messages API error envelope and the two body heuristics
-//  the status mapping needs: a 404 that names the model, and a 400 that
-//  reports an exhausted credit balance.
+//  Decoding of the Messages API error envelope and the body heuristics the
+//  status mapping needs: a 404 that names the model, which model it names,
+//  and a billing problem.
 //
 
 import Foundation
@@ -31,9 +31,18 @@ struct AnthropicErrorPayload: Decodable {
         return (message ?? "").lowercased().contains("model")
     }
 
-    /// The API reports an empty credit balance as a 400 `invalid_request_error`.
+    /// A billing problem: `billing_error` (HTTP 402), or the 400
+    /// `invalid_request_error` the API answers an empty credit balance with.
     var indicatesInsufficientCredit: Bool {
+        if type == "billing_error" { return true }
         let lowered = (message ?? "").lowercased()
         return lowered.contains("credit balance") || lowered.contains("billing")
+    }
+
+    /// The model ID the message names ("model: claude-x"), which is the one
+    /// the request asked for; nil when it names none. The fallback for callers
+    /// that cannot say which model they requested.
+    var namedModelID: String? {
+        message?.firstMatch(of: /model:\s*([A-Za-z0-9][A-Za-z0-9._:-]*)/).map { String($0.1) }
     }
 }

@@ -15,11 +15,6 @@ struct GeminiModelTests {
     // MARK: - Catalog
 
     @Test
-    func `Standard cases count is 11`() {
-        #expect(GeminiModel.allStandardCases.count == 11)
-    }
-
-    @Test
     func `All standard cases have non-empty identifiers`() {
         for model in GeminiModel.allStandardCases {
             #expect(!model.modelID.isEmpty)
@@ -59,6 +54,13 @@ struct GeminiModelTests {
     }
 
     @Test
+    func `A custom ID drops the models prefix the model list writes`() {
+        #expect(GeminiModel.custom("models/gemini-3.8-flash").modelID == "gemini-3.8-flash")
+        #expect(GeminiModel.custom("  gemini-3.8-flash \n").modelID == "gemini-3.8-flash")
+        #expect(GeminiModel.custom("tunedModels/my-model").modelID == "tunedModels/my-model", "only the leading models/ goes")
+    }
+
+    @Test
     func `Storage key roundtrip for custom model`() {
         let reconstructed = GeminiModel.from(storageKey: "custom", customModelID: "test-model")
         #expect(reconstructed == .custom("test-model"))
@@ -90,32 +92,34 @@ struct GeminiModelTests {
     @Test
     func `Deprecated presets map to documented successors`() {
         #expect(GeminiModel.gemini25FlashLite.successor == .gemini31FlashLite)
-        #expect(GeminiModel.gemini25Flash.successor == .gemini35Flash)
-        #expect(GeminiModel.gemini25Pro.successor == .gemini31Pro)
+        #expect(GeminiModel.gemini25Flash.successor == .gemini36Flash)
+        #expect(GeminiModel.gemini25Pro.successor == .gemini38Flash, "Google names no replacement; the newest free Flash, not the paid 3.1 Pro")
         #expect(GeminiModel.gemini3Flash.successor == .gemini36Flash)
         #expect(GeminiModel.gemini31FlashLite.successor == .gemini35FlashLite)
+        #expect(GeminiModel.gemini35Flash.successor == .gemini36Flash, "where Google routes it since 2026-10-08")
+        #expect(GeminiModel.gemini37Flash.successor == .gemini38Flash, "where Google routes it since 2026-10-08")
+        #expect(GeminiModel.gemini31Pro.successor == nil)
         #expect(GeminiModel.gemini35FlashLite.successor == nil)
-        #expect(GeminiModel.gemini35Flash.successor == nil)
         #expect(GeminiModel.gemini36Flash.successor == nil)
-        #expect(GeminiModel.gemini37Flash.successor == nil)
         #expect(GeminiModel.gemini38Flash.successor == nil)
     }
 
     // MARK: - Store Resolution
 
-    /// A pruned catalog mirroring the consumer apps: only current 3.x presets.
+    /// A pruned catalog mirroring the consumer apps: the current 3.x presets,
+    /// as `GeminiModel.current(minimumGeneration: 3)` gives them.
     private func makePrunedStore(defaults: UserDefaults) -> GeminiModelStore {
-        GeminiModelStore(configuration: TestSupport.makeConfiguration(
+        GeminiModelStore(configuration: GeminiTestSupport.makeConfiguration(
             defaults: defaults,
             defaultModel: .gemini36Flash,
             fallbackModel: .gemini35FlashLite,
-            availableModels: [.gemini31FlashLite, .gemini31Pro, .gemini35FlashLite, .gemini35Flash, .gemini36Flash]
+            availableModels: [.gemini31Pro, .gemini35FlashLite, .gemini36Flash, .gemini38Flash]
         ))
     }
 
     /// A full catalog: every preset is offered.
     private func makeFullStore(defaults: UserDefaults) -> GeminiModelStore {
-        GeminiModelStore(configuration: TestSupport.makeConfiguration(
+        GeminiModelStore(configuration: GeminiTestSupport.makeConfiguration(
             defaults: defaults,
             defaultModel: .gemini31FlashLite,
             fallbackModel: .gemini31FlashLite,
@@ -140,10 +144,13 @@ struct GeminiModelTests {
     @Test
     func `Store walks legacy keys to successors under a pruned catalog`() {
         let cases: [(stored: String, expected: GeminiModel)] = [
-            ("gemini25FlashLite", .gemini31FlashLite),
-            ("gemini25Flash", .gemini35Flash),
-            ("gemini25Pro", .gemini31Pro),
+            ("gemini25FlashLite", .gemini35FlashLite),
+            ("gemini25Flash", .gemini36Flash),
+            ("gemini25Pro", .gemini38Flash),
             ("gemini3Flash", .gemini36Flash),
+            ("gemini31FlashLite", .gemini35FlashLite),
+            ("gemini35Flash", .gemini36Flash),
+            ("gemini37Flash", .gemini38Flash),
         ]
         for (stored, expected) in cases {
             let defaults = LLMTestSupport.makeDefaults()
@@ -180,6 +187,21 @@ struct GeminiModelTests {
         defaults.set("custom", forKey: "ai.geminiModel")
         defaults.set("my-model", forKey: "ai.geminiCustomModel")
         #expect(makePrunedStore(defaults: defaults).current == .custom("my-model"))
+    }
+
+    @Test
+    func `A typed ID for an offered preset, models prefix and all, selects the preset`() {
+        let defaults = LLMTestSupport.makeDefaults()
+        let store = makePrunedStore(defaults: defaults)
+
+        store.select(.custom("models/gemini-3.8-flash"))
+        #expect(defaults.string(forKey: "ai.geminiModel") == "gemini38Flash")
+        #expect(store.current == .gemini38Flash)
+        #expect(store.current.info.supportsTemperature == GeminiModel.gemini38Flash.info.supportsTemperature)
+
+        // 2.5 Flash is pruned from this roster, so the typed ID is kept as typed.
+        store.select(.custom("gemini-2.5-flash"))
+        #expect(store.current == .custom("gemini-2.5-flash"))
     }
 
     @Test

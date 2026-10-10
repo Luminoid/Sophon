@@ -12,16 +12,22 @@
 import Foundation
 import SophonCore
 
-/// UserDefaults is documented thread-safe, hence the @unchecked conformance.
-public struct GeminiClientConfiguration: @unchecked Sendable, LLMProviderConfiguration {
+/// Per-app configuration for `GeminiAPIClient`: Keychain account, defaults
+/// keys, model roster, base URL, timeouts, and retry policy.
+public struct GeminiClientConfiguration: Sendable, LLMProviderConfiguration {
     /// Keychain account the API key is stored under (e.g. "com.example.geminiAPIKey").
     /// Apps migrating from a hand-rolled client must keep their existing value
     /// so users' saved keys survive.
     public var keychainAccount: String
+    /// UserDefaults key of the user's feature toggle.
     public var enabledDefaultsKey: String
+    /// UserDefaults key of the selected model's storage key.
     public var modelDefaultsKey: String
+    /// UserDefaults key of a custom model ID.
     public var customModelDefaultsKey: String
-    public var defaults: UserDefaults
+    /// `UserDefaults` is documented thread-safe but not marked `Sendable`, so
+    /// this one property opts out of the check; the rest stay checked.
+    public nonisolated(unsafe) var defaults: UserDefaults
     /// Model for new installs with no stored selection. Defaults to
     /// `GeminiModel.recommendedDefault`, so a Sophon update moves it.
     public var defaultModel: GeminiModel
@@ -32,24 +38,30 @@ public struct GeminiClientConfiguration: @unchecked Sendable, LLMProviderConfigu
     /// The presets this app offers. Defaults to `GeminiModel.current` (every
     /// non-deprecated preset). A stored model outside this list resolves
     /// through `GeminiModel.successor`, then `fallbackModel`; a `defaultModel`
-    /// or `fallbackModel` outside it resolves to the first offered preset.
+    /// or `fallbackModel` outside it resolves to an offered preset (see
+    /// `LLMModelStore`).
     public var availableModels: [GeminiModel]
     /// Base URL of the models collection; `<model>:generateContent` and the
     /// listing query are appended. Normalized to exactly one trailing slash,
-    /// so both `.../v1beta/models` and `.../v1beta/models/` work.
+    /// so both `.../v1beta/models` and `.../v1beta/models/` work. An http(s)
+    /// URL with a host and no query string; anything else fails the request
+    /// with `GeminiError.invalidEndpoint`.
     public var apiBaseURL: String {
-        didSet { apiBaseURL = Self.normalized(baseURL: apiBaseURL) }
+        didSet { apiBaseURL = LLMHTTP.normalizedBaseURL(apiBaseURL) }
     }
 
+    /// Output-token ceiling per request (`max_output_tokens`); nil leaves the
+    /// model's own default.
+    public var maxOutputTokens: Int?
     /// Per-request inactivity timeout (seconds).
     public var requestTimeout: TimeInterval
     /// Overall ceiling for a single request including the upload (seconds).
     public var resourceTimeout: TimeInterval
+    /// How failed requests are retried unless a call names its own policy.
     public var retryPolicy: GeminiRetryPolicy
     /// Cap on images per request; `encodeImages` drops extras with a warning log
     /// (Gemini's inline budget is ~20 MB).
     public var maxImages: Int
-    public var logHandler: SophonLogHandler
 
     public init(
         keychainAccount: String,
@@ -61,11 +73,11 @@ public struct GeminiClientConfiguration: @unchecked Sendable, LLMProviderConfigu
         fallbackModel: GeminiModel = .recommendedFallback,
         availableModels: [GeminiModel] = GeminiModel.current,
         apiBaseURL: String = "https://generativelanguage.googleapis.com/v1beta/models/",
+        maxOutputTokens: Int? = nil,
         requestTimeout: TimeInterval = 120,
         resourceTimeout: TimeInterval = 180,
         retryPolicy: GeminiRetryPolicy = .default,
-        maxImages: Int = 6,
-        logHandler: @escaping SophonLogHandler = SophonLog.defaultHandler
+        maxImages: Int = 6
     ) {
         self.keychainAccount = keychainAccount
         self.enabledDefaultsKey = enabledDefaultsKey
@@ -75,12 +87,12 @@ public struct GeminiClientConfiguration: @unchecked Sendable, LLMProviderConfigu
         self.defaultModel = defaultModel
         self.fallbackModel = fallbackModel
         self.availableModels = availableModels
-        self.apiBaseURL = Self.normalized(baseURL: apiBaseURL)
+        self.apiBaseURL = LLMHTTP.normalizedBaseURL(apiBaseURL)
+        self.maxOutputTokens = maxOutputTokens
         self.requestTimeout = requestTimeout
         self.resourceTimeout = resourceTimeout
         self.retryPolicy = retryPolicy
         self.maxImages = maxImages
-        self.logHandler = logHandler
     }
 
     /// The model store this configuration describes.
@@ -92,13 +104,5 @@ public struct GeminiClientConfiguration: @unchecked Sendable, LLMProviderConfigu
     /// stored. The Gemini-named spelling of `isAvailable`.
     public var isGeminiAvailable: Bool {
         isAvailable
-    }
-
-    private static func normalized(baseURL: String) -> String {
-        var base = baseURL.trimmingCharacters(in: .whitespacesAndNewlines)
-        while base.hasSuffix("/") {
-            base.removeLast()
-        }
-        return base + "/"
     }
 }

@@ -65,7 +65,7 @@ let package = Package(
         ),
         .testTarget(
             name: "SophonCoreTests",
-            dependencies: ["SophonCore"],
+            dependencies: ["SophonCore", "SophonTestSupport"],
             path: "Tests/SophonCoreTests"
         ),
         .testTarget(

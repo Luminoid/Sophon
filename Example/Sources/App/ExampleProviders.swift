@@ -3,7 +3,8 @@
 //  SophonExample
 //
 //  The providers the example offers, the OpenAI-compatible clients behind
-//  them, and which one the demo pages use (persisted across launches).
+//  them, which one the demo pages use (persisted across launches), the cached
+//  Keychain answer per provider, and the notification every screen refreshes on.
 //
 
 import Foundation
@@ -16,48 +17,50 @@ enum ExampleProviders {
     // MARK: - Constants
 
     private static let selectionKey = "example.selectedProvider"
-    /// Every client logs through the app's logger (see ExampleLog).
-    private static let logHandler = ExampleLog.sophonHandler
+
+    /// Posted on the main actor after the selection, a key, a toggle, or a
+    /// model changed, in this window or another one, and when the app comes
+    /// back to the foreground. Screens that show provider state refresh on it.
+    static let didChangeNotification = Notification.Name("ExampleProvidersDidChange")
 
     // MARK: - Registry
 
     /// Held separately so its descriptor can route the listing through
     /// `listFreeModels()`: the `:free` roster rotates monthly, so the catalog
     /// presets are a dated snapshot and the listing endpoint is the durable path.
-    private static let openRouter = openRouterClient()
+    private static let openRouter = OpenRouterAPIClient(
+        configuration: OpenRouterClientConfiguration(
+            keychainAccount: account("openRouter"),
+            appName: "Sophon Example",
+            appURL: URL(string: "https://github.com/Luminoid/Sophon")
+        ),
+        session: ExampleSession.shared
+    )
 
+    /// A row is titled by its client's `providerDisplayName`; the regions of
+    /// one provider share that name, so their rows add the region.
     static let all: [ExampleProviderDescriptor] = [
-        ExampleProviderDescriptor(
-            title: "Gemini",
-            client: GeminiAPIClient.shared,
-            configuration: GeminiClientConfiguration.example,
-            store: GeminiAPIClient.shared.modelStore
-        ),
-        ExampleProviderDescriptor(title: "OpenAI", client: openAIClient()),
-        ExampleProviderDescriptor(title: "Groq", client: groqClient()),
-        ExampleProviderDescriptor(title: "Mistral", client: mistralClient()),
-        ExampleProviderDescriptor(
-            title: "OpenRouter",
-            client: openRouter,
-            listModels: { try await openRouter.listFreeModels() },
-            listModelsNote: "Only the models OpenRouter serves free right now (IDs ending in :free). "
-                + "The free roster rotates monthly, so this listing, not the catalog presets, is the durable way to see what is free today."
-        ),
-        ExampleProviderDescriptor(title: "DeepSeek", client: deepSeekClient()),
-        ExampleProviderDescriptor(title: "Qwen (international)", client: qwenClient(region: .international)),
-        ExampleProviderDescriptor(title: "Qwen (China)", client: qwenClient(region: .china)),
-        ExampleProviderDescriptor(title: "GLM (international)", client: glmClient(region: .international)),
-        ExampleProviderDescriptor(title: "GLM (China)", client: glmClient(region: .china)),
-        ExampleProviderDescriptor(title: "Kimi (international)", client: kimiClient(region: .international)),
-        ExampleProviderDescriptor(title: "Kimi (China)", client: kimiClient(region: .china)),
-        ExampleProviderDescriptor(title: "Doubao", client: doubaoClient()),
-        ExampleProviderDescriptor(
-            title: "Claude",
-            client: AnthropicAPIClient.shared,
-            configuration: AnthropicClientConfiguration.example,
-            store: AnthropicAPIClient.shared.modelStore
-        ),
-    ]
+        [
+            ExampleProviderDescriptor(client: GeminiAPIClient.shared),
+            ExampleProviderDescriptor(client: client(OpenAIModel.self, account: "openAI")),
+            ExampleProviderDescriptor(client: client(GroqModel.self, account: "groq")),
+            ExampleProviderDescriptor(client: client(MistralModel.self, account: "mistral")),
+            ExampleProviderDescriptor(
+                client: openRouter,
+                listModels: { try await openRouter.listFreeModels() },
+                listModelsNote: "Only the models OpenRouter serves free right now (IDs ending in :free). "
+                    + "The free roster rotates monthly, so this listing, not the catalog presets, is the durable way to see what is free today."
+            ),
+            ExampleProviderDescriptor(client: client(DeepSeekModel.self, account: "deepSeek")),
+        ],
+        regionalProviders(QwenModel.self, account: "qwen"),
+        regionalProviders(GLMModel.self, account: "glm"),
+        regionalProviders(KimiModel.self, account: "kimi"),
+        [
+            ExampleProviderDescriptor(client: client(DoubaoModel.self, account: "doubao")),
+            ExampleProviderDescriptor(client: AnthropicAPIClient.shared),
+        ],
+    ].flatMap(\.self)
 
     // MARK: - Selection
 
@@ -73,7 +76,48 @@ enum ExampleProviders {
         set {
             UserDefaults.standard.set(newValue.title, forKey: selectionKey)
             ExampleLog.info("Demos: using \(newValue.title) (\(newValue.client.currentModelID))")
+            NotificationCenter.default.post(name: didChangeNotification, object: nil)
         }
+    }
+
+    // MARK: - State
+
+    /// The Keychain's answer per provider title. The menus and the provider
+    /// list render all fourteen providers, and every key accessor reads the
+    /// Keychain again, so the answer is read once and kept until a key is
+    /// saved or removed, or the app comes back to the foreground (an answer
+    /// refused while the device was locked must be asked again). It holds the
+    /// masked form, never the key.
+    private static var cachedKeys: [String: ExampleProviderState.Key] = [:]
+
+    /// `provider`'s key, toggle, and model. The key comes from the cache,
+    /// filled on first use; the toggle and the model are defaults reads, taken
+    /// fresh, so a model the client fell back to mid-request shows at once.
+    static func state(of provider: ExampleProviderDescriptor) -> ExampleProviderState {
+        let key: ExampleProviderState.Key
+        if let cached = cachedKeys[provider.title] {
+            key = cached
+        } else {
+            key = provider.readKey()
+            cachedKeys[provider.title] = key
+        }
+        return ExampleProviderState(key: key, isEnabled: provider.configuration.isEnabled, modelName: provider.currentModelName())
+    }
+
+    /// Tells every screen that `provider`'s toggle or model changed, or, with
+    /// `keyChanged`, its key (the cached answer is dropped first).
+    static func providerDidChange(_ provider: ExampleProviderDescriptor, keyChanged: Bool = false) {
+        if keyChanged {
+            cachedKeys[provider.title] = nil
+        }
+        NotificationCenter.default.post(name: didChangeNotification, object: nil)
+    }
+
+    /// Drops every cached answer and tells the screens to read again. The
+    /// scene delegate calls it when a window becomes active.
+    static func keychainMayHaveChanged() {
+        cachedKeys.removeAll()
+        NotificationCenter.default.post(name: didChangeNotification, object: nil)
     }
 
     // MARK: - OpenAI-compatible clients
@@ -83,56 +127,40 @@ enum ExampleProviders {
         "dev.luminoid.sophon.example.\(name)APIKey"
     }
 
-    private static func openAIClient() -> OpenAIAPIClient {
-        OpenAIAPIClient(configuration: OpenAIClientConfiguration(keychainAccount: account("openAI"), logHandler: logHandler))
+    /// A client on the catalog's default endpoint, with the defaults keys that endpoint derives.
+    private static func client<Model: OpenAICompatibleModel>(_: Model.Type, account name: String) -> OpenAICompatibleClient<Model> {
+        OpenAICompatibleClient(
+            configuration: OpenAICompatibleConfiguration(keychainAccount: account(name)),
+            session: ExampleSession.shared
+        )
     }
 
-    private static func groqClient() -> GroqAPIClient {
-        GroqAPIClient(configuration: GroqClientConfiguration(keychainAccount: account("groq"), logHandler: logHandler))
+    /// One row per region of a provider that runs two sites. The regions
+    /// share an endpoint key prefix, so configurations left on the derived
+    /// defaults keys would share one toggle and one model selection, and
+    /// switching a row off would switch its sibling off too. The
+    /// international row keeps the derived keys, which is where an install
+    /// from before the rows were told apart has its state; every other
+    /// region gets keys of its own.
+    private static func regionalProviders<Model: OpenAIRegionalModel>(_: Model.Type, account name: String) -> [ExampleProviderDescriptor] {
+        OpenAIEndpointRegion.allCases.map { region in
+            let ownKeys: String? = region == .international ? nil : "example.\(name).\(region.rawValue)"
+            let configuration = OpenAICompatibleConfiguration<Model>(
+                keychainAccount: account("\(name).\(region.rawValue)"),
+                endpoint: Model.endpoint(region: region),
+                enabledDefaultsKey: ownKeys.map { "\($0).enabled" },
+                modelDefaultsKey: ownKeys.map { "\($0).model" },
+                customModelDefaultsKey: ownKeys.map { "\($0).customModel" }
+            )
+            let client = OpenAICompatibleClient(configuration: configuration, session: ExampleSession.shared)
+            return ExampleProviderDescriptor(title: "\(client.providerDisplayName) (\(regionName(region)))", client: client)
+        }
     }
 
-    private static func mistralClient() -> MistralAPIClient {
-        MistralAPIClient(configuration: MistralClientConfiguration(keychainAccount: account("mistral"), logHandler: logHandler))
-    }
-
-    private static func openRouterClient() -> OpenRouterAPIClient {
-        OpenRouterAPIClient(configuration: OpenRouterClientConfiguration(
-            keychainAccount: account("openRouter"),
-            appName: "Sophon Example",
-            appURL: URL(string: "https://github.com/Luminoid/Sophon"),
-            logHandler: logHandler
-        ))
-    }
-
-    private static func deepSeekClient() -> DeepSeekAPIClient {
-        DeepSeekAPIClient(configuration: DeepSeekClientConfiguration(keychainAccount: account("deepSeek"), logHandler: logHandler))
-    }
-
-    private static func qwenClient(region: OpenAIEndpointRegion) -> QwenAPIClient {
-        QwenAPIClient(configuration: QwenClientConfiguration(
-            keychainAccount: account("qwen.\(region.rawValue)"),
-            endpoint: QwenModel.endpoint(region: region),
-            logHandler: logHandler
-        ))
-    }
-
-    private static func glmClient(region: OpenAIEndpointRegion) -> GLMAPIClient {
-        GLMAPIClient(configuration: GLMClientConfiguration(
-            keychainAccount: account("glm.\(region.rawValue)"),
-            endpoint: GLMModel.endpoint(region: region),
-            logHandler: logHandler
-        ))
-    }
-
-    private static func kimiClient(region: OpenAIEndpointRegion) -> KimiAPIClient {
-        KimiAPIClient(configuration: KimiClientConfiguration(
-            keychainAccount: account("kimi.\(region.rawValue)"),
-            endpoint: KimiModel.endpoint(region: region),
-            logHandler: logHandler
-        ))
-    }
-
-    private static func doubaoClient() -> DoubaoAPIClient {
-        DoubaoAPIClient(configuration: DoubaoClientConfiguration(keychainAccount: account("doubao"), logHandler: logHandler))
+    private static func regionName(_ region: OpenAIEndpointRegion) -> String {
+        switch region {
+        case .international: "international"
+        case .china: "China"
+        }
     }
 }

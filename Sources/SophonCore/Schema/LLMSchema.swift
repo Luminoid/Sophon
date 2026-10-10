@@ -21,11 +21,23 @@ public enum LLMSchemaDialect: Sendable, Equatable {
     /// object, every property listed in `required`, properties the schema did
     /// not declare required become nullable (`anyOf` with `null`), and
     /// `propertyOrdering` is dropped.
+    ///
+    /// Properties go out in alphabetical order, and so does `required`: a
+    /// JSON object cannot carry an explicit order through `JSONEncoder`, and
+    /// the clients encode request bodies with sorted keys so the same schema
+    /// is the same bytes on every launch. Models tend to generate fields in
+    /// the order the schema lists them; only `.openAPI` honors
+    /// `propertyOrdering`, which it sends as an array.
     case jsonSchema
 }
 
 /// JSON schema for structured output. When a request carries one, the provider
 /// constrains the response to the declared structure.
+///
+/// `properties` is a dictionary, so it has no order of its own. The
+/// `.openAPI` dialect (Gemini) sends `propertyOrdering` for the order fields
+/// are generated in; the strict `.jsonSchema` dialect lists properties
+/// alphabetically (see ``LLMSchemaDialect/jsonSchema``).
 public indirect enum LLMSchema: Encodable, Sendable {
     case object(properties: [String: Self], required: [String]? = nil, propertyOrdering: [String]? = nil, description: String? = nil)
     case array(items: Self, description: String? = nil)
@@ -37,7 +49,7 @@ public indirect enum LLMSchema: Encodable, Sendable {
     /// `JSONEncoder.userInfo` key selecting the dialect when a schema is encoded
     /// directly (value: an `LLMSchemaDialect`). Absent means `.openAPI`, the
     /// dialect Sophon 0.1 and 0.2 always produced, so consumers that encode a
-    /// schema themselves keep byte-identical output.
+    /// schema themselves keep the same JSON shape.
     public static let dialectUserInfoKey: CodingUserInfoKey = {
         guard let key = CodingUserInfoKey(rawValue: "dev.luminoid.sophon.llmSchemaDialect") else {
             preconditionFailure("CodingUserInfoKey rejects only empty raw values")
