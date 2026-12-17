@@ -19,8 +19,6 @@ defaults:
     shell: bash
 
 env:
-  # The runner's simulator runtime moves, so CI takes the latest; the local default stays pinned.
-  SIM_DESTINATION: "platform=iOS Simulator,name=iPhone 17,OS=latest"
   # Pinned release builds, so a new Homebrew release cannot change the lint or the generated
   # Example project under an unchanged tree. Bump together with the Brewfile minimums.
   SWIFTFORMAT_VERSION: "0.63.1"
@@ -87,6 +85,38 @@ jobs:
       - uses: ./.github/actions/select-xcode
         with:
           major: ${{ matrix.xcode }}
+      - name: Prepare an iPhone 17 simulator
+        env:
+          XCODE_MAJOR: ${{ matrix.xcode }}
+        run: |
+          # The latest runtime on an image can belong to another Xcode or support only newer phones.
+          device_type=com.apple.CoreSimulator.SimDeviceType.iPhone-17
+          find_iphone_runtime() {
+            xcrun simctl list -j runtimes available | jq -r --arg major "$XCODE_MAJOR" --arg type "$device_type" '
+              [.runtimes[] | select(.isAvailable and (.identifier | contains(".iOS-")))
+                | select(.version | startswith($major + "."))
+                | select(any(.supportedDeviceTypes[]?; .identifier == $type))]
+              | max_by(.version | split(".") | map(tonumber))
+              | select(. != null) | [.identifier, .version] | @tsv'
+          }
+          runtime_info=$(find_iphone_runtime)
+          if [[ -z "$runtime_info" ]]; then
+            xcodebuild -downloadPlatform iOS
+            runtime_info=$(find_iphone_runtime)
+          fi
+          if [[ -z "$runtime_info" ]]; then
+            xcrun simctl list runtimes
+            echo "::error::No iOS $XCODE_MAJOR runtime supports iPhone 17"
+            exit 1
+          fi
+          read -r runtime version <<< "$runtime_info"
+          device=$(xcrun simctl list -j devices available | jq -r --arg runtime "$runtime" '
+            first(.devices[$runtime][]? | select(.name == "iPhone 17") | .udid) // empty')
+          if [[ -z "$device" ]]; then
+            device=$(xcrun simctl create "iPhone 17" "$device_type" "$runtime")
+          fi
+          xcrun simctl bootstatus "$device" -b
+          echo "SIM_DESTINATION=platform=iOS Simulator,name=iPhone 17,OS=$version" >> "$GITHUB_ENV"
       - name: Build with warnings as errors
         run: make build-strict-ios SIM_DESTINATION="$SIM_DESTINATION"
       - name: Simulator tests
