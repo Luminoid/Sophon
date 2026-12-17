@@ -13,6 +13,10 @@ import SophonCore
 
 /// OpenAI presets.
 public enum OpenAIModel: OpenAICompatibleModel {
+    case gpt63Astra
+    case gpt62Astra
+    case gpt62Sol
+    case gpt61Terra
     case gpt6Astra
     case gpt61Sol
     case gpt6Sol
@@ -51,7 +55,7 @@ public enum OpenAIModel: OpenAICompatibleModel {
     }
 }
 
-/// The configuration of a OpenAI client.
+/// The configuration of an OpenAI client.
 public typealias OpenAIClientConfiguration = OpenAICompatibleConfiguration<OpenAIModel>
 /// The client for OpenAI.
 public typealias OpenAIAPIClient = OpenAICompatibleClient<OpenAIModel>

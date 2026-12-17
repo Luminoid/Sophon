@@ -18,7 +18,7 @@ struct AnthropicWireEdgeTests {
     private func makeClient(apiBaseURL: String = "https://api.anthropic.com/v1/") -> AnthropicAPIClient {
         AnthropicAPIClient(configuration: AnthropicClientConfiguration(
             keychainAccount: "com.sophon.tests.anthropic.edge", defaults: LLMTestSupport.makeDefaults(), apiBaseURL: apiBaseURL
-        ))
+        ), session: LLMMockURLProtocol.makeSession())
     }
 
     @Test
@@ -60,26 +60,29 @@ struct AnthropicWireEdgeTests {
         #expect(recorder.messages(at: .warning) == ["Claude: media parts in system and assistant messages are dropped; images and documents go in user turns only"])
     }
 
-    @Test(arguments: ["", "api.anthropic.com/v1", "ftp://api.anthropic.com/v1", "https://proxy.example.com/v1?team=a", "https://proxy.example.com/v1#frag"])
+    @Test(arguments: [
+        "", "api.anthropic.com/v1", "ftp://api.anthropic.com/v1", "https://proxy.example.com/v1?team=SECRET",
+        "https://proxy.example.com/v1#SECRET", "https://user:SECRET@proxy.example.com/v1",
+    ])
     func `A base URL that is no endpoint fails the request as invalidEndpoint`(baseURL: String) {
         do {
             _ = try makeClient(apiBaseURL: baseURL).buildRequest(promptText: "P", apiKey: "k")
             Issue.record("Expected invalidEndpoint for '\(baseURL)'")
-        } catch AnthropicError.invalidEndpoint {
-            // expected
+        } catch let AnthropicError.invalidEndpoint(description) {
+            #expect(!description.contains("SECRET"))
         } catch {
             Issue.record("Expected invalidEndpoint, got \(error)")
         }
     }
 
     /// Spliced as a string, `/v1?team=a` would ask for `/v1` with the query `team=a/models`.
-    @Test(arguments: ["https://proxy.example.com/v1?team=a", "https://proxy.example.com/v1#frag"])
-    func `Model listing refuses a base URL with a query or a fragment before sending`(baseURL: String) async {
+    @Test(arguments: ["https://proxy.example.com/v1?team=SECRET", "https://proxy.example.com/v1#SECRET", "https://user:SECRET@proxy.example.com/v1"])
+    func `Model listing refuses credentials, queries and fragments before sending`(baseURL: String) async {
         do {
             _ = try await makeClient(apiBaseURL: baseURL).listModels(apiKey: "k")
             Issue.record("Expected invalidEndpoint for '\(baseURL)'")
-        } catch AnthropicError.invalidEndpoint {
-            // expected
+        } catch let AnthropicError.invalidEndpoint(description) {
+            #expect(!description.contains("SECRET"))
         } catch {
             Issue.record("Expected invalidEndpoint, got \(error)")
         }

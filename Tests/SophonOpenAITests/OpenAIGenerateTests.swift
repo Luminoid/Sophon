@@ -113,6 +113,40 @@ struct OpenAIGenerateTests {
     }
 
     @Test
+    func `Without a schema a free GLM prompt still explicitly requests JSON`() async throws {
+        LLMMockURLProtocol.setStubs([.init(statusCode: 200, json: Self.chatReply)], for: Self.chatHost)
+        let configuration = try GLMClientConfiguration(
+            keychainAccount: "com.sophon.tests.glm",
+            endpoint: endpoint(host: Self.chatHost, wireFormat: .chatCompletions, mode: .jsonObject),
+            defaults: LLMTestSupport.makeDefaults()
+        )
+        let client = GLMAPIClient(configuration: configuration, session: LLMMockURLProtocol.makeSession())
+        _ = try await client.generateStructured(Plant.self, label: "plant", prompt: "Read this JSON.", parts: [], schema: nil, temperature: 0.1, retryPolicy: nil, apiKey: "test-key")
+
+        let body = try sentBody(host: Self.chatHost)
+        #expect(body["response_format"] == nil)
+        let messages = try #require(body["messages"] as? [[String: Any]])
+        #expect(messages.first?["content"] as? String == "Read this JSON.\n\nRespond only with a JSON object.")
+    }
+
+    @Test
+    func `Without a schema Qwen 3.6 still disables thinking for JSON mode`() async throws {
+        LLMMockURLProtocol.setStubs([.init(statusCode: 200, json: Self.chatReply)], for: Self.chatHost)
+        let configuration = try QwenClientConfiguration(
+            keychainAccount: "com.sophon.tests.qwen",
+            endpoint: endpoint(host: Self.chatHost, wireFormat: .chatCompletions, mode: .jsonObject),
+            defaults: LLMTestSupport.makeDefaults()
+        )
+        let client = QwenAPIClient(configuration: configuration, session: LLMMockURLProtocol.makeSession())
+        client.modelStore.select(.custom("qwen3.6-plus"))
+        _ = try await client.generateStructured(Plant.self, label: "plant", prompt: "Name the plant.", parts: [], schema: nil, temperature: 0.1, retryPolicy: nil, apiKey: "test-key")
+
+        let body = try sentBody(host: Self.chatHost)
+        #expect(body["enable_thinking"] as? Bool == false)
+        #expect((body["response_format"] as? [String: Any])?["type"] as? String == "json_object")
+    }
+
+    @Test
     func `A prompt that already asks for JSON is left as it is`() async throws {
         LLMMockURLProtocol.setStubs([.init(statusCode: 200, json: Self.chatReply)], for: Self.chatHost)
         let client = try makeChat()

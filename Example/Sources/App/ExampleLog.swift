@@ -3,10 +3,8 @@
 //  SophonExample
 //
 //  The app's own log lines (key user actions and request outcomes). Sophon
-//  writes its own lines under `dev.luminoid.sophon`; the app only turns its
-//  threshold down to `.debug`, so both subsystems show the whole story. An
-//  app with a log store of its own would also set `SophonLog.handler` to
-//  forward Sophon's entries there.
+//  writes its own lines under `dev.luminoid.sophon`. An app with a log
+//  store of its own would also set `SophonLog.handler` to forward entries.
 //
 
 import Foundation
@@ -30,10 +28,10 @@ enum ExampleLog {
         app.error("\(message, privacy: .public)")
     }
 
-    /// A failure with its error: the message and the error's summary (domain and code, or enum
-    /// case) are public; the localized text can quote a provider message, so it stays private.
+    /// Log only the error's summary (domain and code or enum case). A
+    /// localized description can quote the provider's response.
     static func error(_ message: String, error: any Error) {
-        app.error("\(message, privacy: .public) [\(SophonLog.describe(error).summary, privacy: .public)] \(error.localizedDescription, privacy: .private)")
+        app.error("\(message, privacy: .public) [\(SophonLog.describe(error).summary, privacy: .public)]")
     }
 
     /// "1.23s" since `start`, for the request lines.
@@ -45,10 +43,12 @@ enum ExampleLog {
 
     // MARK: - Sophon
 
-    /// Writes every Sophon line, debug included: a demo app is where the
-    /// retry loop and the decoding steps should be visible. Watch them with
-    /// `log stream --level debug --predicate 'subsystem BEGINSWITH "dev.luminoid.sophon"'`.
+    /// Only local Debug builds opt in to private diagnostic excerpts.
     static func configureSophonLogging() {
-        SophonLog.minimumLevel = .debug
+        #if DEBUG
+            SophonLog.minimumLevel = .debug
+        #else
+            SophonLog.minimumLevel = .info
+        #endif
     }
 }

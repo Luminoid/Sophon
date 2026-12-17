@@ -13,6 +13,8 @@ import SophonCore
 
 /// Volcengine Ark (Doubao) presets.
 public enum DoubaoModel: OpenAICompatibleModel {
+    case seed22Turbo
+    case seedEvolving
     case seed21Pro
     case seed21Turbo
     case seed21Lite

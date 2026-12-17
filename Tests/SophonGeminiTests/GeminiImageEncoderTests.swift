@@ -72,6 +72,13 @@
         }
 
         @Test
+        func `A strip one pixel wide still respects a fractional long edge cap`() {
+            let strip = Self.makeImage(width: 1, height: 1000)
+            let resized = LLMImageEncoder.preparedForJPEG(strip, maxDimension: 100.9)
+            #expect(resized.size == CGSize(width: 1, height: 100))
+        }
+
+        @Test
         func `encodeImages leaves images within the cap untouched`() async throws {
             let small = Self.makeImage(width: 30, height: 20)
 

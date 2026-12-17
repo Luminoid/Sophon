@@ -18,6 +18,8 @@ public enum OpenRouterModel: OpenAICompatibleModel {
     /// OpenRouter's free router: picks one of today's `:free` models per request.
     case freeRouter
     case nemotron35LightningFree
+    case nemotron35SuperVLFree
+    case glm53Free
     case nexN25ProFree
     case qwen38Free
     case custom(String)

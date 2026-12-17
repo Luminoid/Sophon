@@ -89,9 +89,16 @@ public enum LLMHTTP {
     ) async throws -> (Data, HTTPURLResponse) {
         let data: Data
         let response: URLResponse
+        let started = ContinuousClock.now
+        SophonLog.debug(
+            category,
+            "\(providerName) \(request.httpMethod ?? "GET") start (\(request.httpBody?.count ?? 0) request bytes, timeout \(request.timeoutInterval)s)",
+            private: request.url.map { endpointDescription($0.absoluteString) }
+        )
         do {
-            (data, response) = try await session.data(for: request)
+            (data, response) = try await session.data(for: request, delegate: SameOriginRedirects())
         } catch {
+            SophonLog.debug(category, "\(providerName) transport ended after \(elapsed(since: started))")
             if isCancellation(error) {
                 SophonLog.info(category, "\(providerName) API request cancelled")
                 throw CancellationError()
@@ -100,8 +107,7 @@ public enum LLMHTTP {
             // failing URL with its query, which a custom base URL can use for a key.
             SophonLog.error(
                 category,
-                "\(providerName) API request failed (\(request.httpMethod ?? "GET"), \(request.httpBody?.count ?? 0) request bytes) [\(SophonLog.describe(error).summary)]",
-                private: request.url.map(Self.loggableLocation)
+                "\(providerName) API request failed (\(request.httpMethod ?? "GET"), \(request.httpBody?.count ?? 0) request bytes) [\(SophonLog.describe(error).summary)]"
             )
             throw requestFailed(error)
         }
@@ -109,12 +115,13 @@ public enum LLMHTTP {
             SophonLog.error(category, "\(providerName) API answered with a non-HTTP response (\(type(of: response)), \(data.count) bytes)")
             throw invalidResponse()
         }
+        SophonLog.debug(category, "\(providerName) HTTP \(httpResponse.statusCode) in \(elapsed(since: started)) (\(data.count) response bytes)")
         return (data, httpResponse)
     }
 
-    /// Host and path of a request URL, without the query, for the private part of a log line.
-    private static func loggableLocation(_ url: URL) -> String {
-        (url.host() ?? "") + url.path()
+    private static func elapsed(since start: ContinuousClock.Instant) -> String {
+        let duration = (ContinuousClock.now - start).components
+        return String(format: "%.3fs", Double(duration.seconds) + Double(duration.attoseconds) / 1e18)
     }
 
     /// `baseURL` trimmed and ending in exactly one slash, so a path can be
@@ -127,10 +134,25 @@ public enum LLMHTTP {
         return base + "/"
     }
 
-    /// Whether `url` is something a request can go to: an http(s) scheme and a host.
+    /// Whether `url` is something a request can go to: an http(s) scheme, a host and no credentials.
     public static func isUsableEndpoint(_ url: URL) -> Bool {
         guard let scheme = url.scheme?.lowercased(), scheme == "https" || scheme == "http" else { return false }
-        return !(url.host() ?? "").isEmpty
+        return url.host()?.isEmpty == false && url.user() == nil && url.password() == nil
+    }
+
+    /// Keep malformed URLs, user information, custom paths and queries out of errors.
+    package static func endpointDescription(_ value: String) -> String {
+        guard let url = URL(string: value), isUsableEndpoint(url), let scheme = url.scheme, let host = url.host() else { return "invalid URL" }
+        return "\(scheme)://\(host)" + (url.port.map { ":\($0)" } ?? "")
+    }
+
+    /// Redirects may replay API keys and prompt bodies, including custom headers.
+    package static func allowsRedirect(from source: URL, to destination: URL) -> Bool {
+        guard isUsableEndpoint(source), isUsableEndpoint(destination),
+              source.scheme?.lowercased() == destination.scheme?.lowercased(),
+              source.host()?.lowercased() == destination.host()?.lowercased() else { return false }
+        let defaultPort = source.scheme?.lowercased() == "https" ? 443 : 80
+        return (source.port ?? defaultPort) == (destination.port ?? defaultPort)
     }
 
     // MARK: - Retry Classification
@@ -231,8 +253,8 @@ public enum LLMHTTP {
 
     /// `type` decoded from a provider's body. On failure the error line names
     /// `subject` ("the Gemini response"), the HTTP status when given, the
-    /// body's size, and the decoding error's kind and path, with its detail in
-    /// the private part (it can quote the payload); then `failure()` is thrown.
+    /// body's size, and the decoding error's kind and path, omitting details
+    /// that can quote the payload. Then `failure()` is thrown.
     package static func decodeBody<T: Decodable>(
         _ type: T.Type,
         from data: Data,
@@ -247,9 +269,9 @@ public enum LLMHTTP {
             let size = status.map { "HTTP \($0), \(data.count) bytes" } ?? "\(data.count) bytes"
             SophonLog.error(
                 category,
-                "Failed to decode \(subject) (\(size)): \(LLMJSONExtractor.decodingErrorSummary(error))",
-                private: LLMJSONExtractor.decodingErrorDetail(error)
+                "Failed to decode \(subject) (\(size)): \(LLMJSONExtractor.decodingErrorSummary(error))"
             )
+            LLMDiagnostic.debugError(category, "Unexpected body for \(subject)", status: status ?? 0, message: nil, body: data)
             throw failure()
         }
     }
@@ -263,5 +285,13 @@ public enum LLMHTTP {
             }
         }
         return nil
+    }
+}
+
+private final class SameOriginRedirects: NSObject, URLSessionTaskDelegate {
+    func urlSession(_: URLSession, task: URLSessionTask, willPerformHTTPRedirection _: HTTPURLResponse, newRequest request: URLRequest) async -> URLRequest? {
+        guard let source = task.originalRequest?.url, let destination = request.url,
+              LLMHTTP.allowsRedirect(from: source, to: destination) else { return nil }
+        return request
     }
 }

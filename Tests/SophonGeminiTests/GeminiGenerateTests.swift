@@ -309,10 +309,13 @@ struct GeminiGenerateTests {
         defaults.set("tunedModels/my-model", forKey: "ai.geminiCustomModel")
         let client = makeRetirementClient(defaults: defaults, policy: GeminiTestSupport.fast(.minimal))
         LLMMockURLProtocol.setStubs([.init(statusCode: 404, json: Self.notFound)], for: Self.host)
+        let recorder = LLMLogRecorder()
 
         do {
-            _ = try await client.sendPlainText(label: "custom") { variant in
-                try client.buildRequest(promptText: "hi", apiKey: "test-key", modelID: variant.modelID)
+            _ = try await recorder.record {
+                try await client.sendPlainText(label: "custom") { variant in
+                    try client.buildRequest(promptText: "hi", apiKey: "test-key", modelID: variant.modelID)
+                }
             }
             Issue.record("Expected modelRetired")
         } catch let GeminiError.modelRetired(name) {
@@ -321,6 +324,9 @@ struct GeminiGenerateTests {
             Issue.record("Expected modelRetired, got \(error)")
         }
         #expect(defaults.string(forKey: "ai.geminiModel") == "gemini35FlashLite")
+        #expect(!recorder.contains("my-model"))
+        #expect(recorder.entries(at: .debug).contains { $0.privateDetail == "tunedModels/my-model" })
+        #expect(recorder.entries.filter { $0.level != .debug }.allSatisfy { $0.privateDetail == nil })
     }
 
     @Test

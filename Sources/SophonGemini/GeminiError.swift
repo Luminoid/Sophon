@@ -17,7 +17,7 @@ public enum GeminiError: LLMClientError {
     /// The Keychain refused to hand over the stored key (device locked); carries the OSStatus.
     case apiKeyInaccessible(OSStatus)
     case invalidAPIKey
-    /// The base URL is not something a request can go to (carries the offending string).
+    /// Invalid base URL. The client supplies a redacted endpoint description.
     case invalidEndpoint(String)
     /// The model identifier could not form a valid request URL (carries the offending ID).
     case invalidModelID(String)

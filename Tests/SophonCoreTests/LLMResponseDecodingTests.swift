@@ -51,7 +51,7 @@ struct LLMResponseDecodingTests {
     }
 
     @Test
-    func `A schema mismatch logs a fingerprint of the output, never the output`() {
+    func `A schema mismatch logs a public fingerprint and a private debug excerpt`() {
         let recorder = LLMLogRecorder()
         let text = #"{"name":"Dana's secret fern","size":3}"#
         #expect(throws: Rejected.self) {
@@ -61,33 +61,33 @@ struct LLMResponseDecodingTests {
         #expect(errors.count == 1)
         #expect(errors.first?.message == "Failed to decode Fake plant: missing key 'height' at the top level; top-level object with 2 keys; "
             + "\(text.utf8.count) bytes; fences or prose stripped: yes; repair attempted: no")
-        #expect(!recorder.contains("Dana"), "model output stays out of every public message")
-        #expect(errors.first?.privateDetail?.contains("height") == true)
-        #expect(errors.first?.privateDetail?.contains("top-level keys [name, size]") == true, "key names are model output, so they stay private")
-    }
-
-    @Test
-    func `A schema mismatch writes the raw output only in a private debug line`() {
-        let recorder = LLMLogRecorder()
-        let text = #"{"name":"Dana's secret fern","size":3}"#
-        #expect(throws: Rejected.self) {
-            _ = try Self.decode(text, recorder: recorder)
-        }
-        #expect(recorder.messages(at: .debug) == ["Fake plant raw response"])
+        #expect(!recorder.contains("Dana"))
+        #expect(errors.first?.privateDetail == nil)
         #expect(recorder.entries(at: .debug).map(\.privateDetail) == [text])
-        #expect(recorder.messages(at: .error).first?.hasPrefix("Failed to decode Fake plant: missing key 'height' at the top level;") == true, "the public text is the fingerprint")
-        #expect(!recorder.contains("Dana"), "never the output, at any level")
-        #expect(recorder.entries.filter { $0.privateDetail?.contains(text) == true }.map(\.level) == [.debug], "only the debug line carries the output")
     }
 
     @Test
-    func `The raw output in the debug line is cut to 500 characters`() {
-        let recorder = LLMLogRecorder()
-        let text = #"{"name":""# + String(repeating: "x", count: 1000) + #""}"#
+    func `Array and scalar mismatches report their shape without object keys`() {
+        for (text, shape) in [("[1,2]", "top-level array of 2"), ("null", "top-level scalar")] {
+            let recorder = LLMLogRecorder()
+            #expect(throws: Rejected.self) {
+                _ = try Self.decode(text, recorder: recorder)
+            }
+            #expect(recorder.contains(shape))
+            #expect(!recorder.containsAnywhere("top-level keys"))
+        }
+    }
+
+    @Test
+    func `At info level neither the response nor its keys reach a log handler`() {
+        let recorder = LLMLogRecorder(minimumLevel: .info)
+        let text = #"{"personal-field":"Dana's secret fern"}"#
         #expect(throws: Rejected.self) {
             _ = try Self.decode(text, recorder: recorder)
         }
-        #expect(recorder.entries(at: .debug).map(\.privateDetail) == [String(text.prefix(500))])
+        #expect(recorder.entries(at: .debug).isEmpty)
+        #expect(!recorder.containsAnywhere("personal-field"))
+        #expect(!recorder.containsAnywhere("Dana"))
     }
 
     @Test

@@ -10,6 +10,11 @@ import UIKit
 @MainActor
 final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     var window: UIWindow?
+    private var cacheTask: Task<Void, Never>?
+
+    deinit {
+        cacheTask?.cancel()
+    }
 
     func scene(
         _ scene: UIScene,
@@ -21,6 +26,13 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         window.rootViewController = UINavigationController(rootViewController: ExampleCatalogViewController())
         window.makeKeyAndVisible()
         self.window = window
+
+        // Restore local choices only. Fetching requires a tap in Settings.
+        cacheTask?.cancel()
+        cacheTask = Task {
+            guard let cached = await ExampleProviders.feed?.cached(), !Task.isCancelled else { return }
+            ExampleProviders.apply(cached)
+        }
     }
 
     /// Every return to the foreground passes through here. A Keychain answer

@@ -17,7 +17,7 @@ public enum AnthropicError: LLMClientError {
     /// The Keychain refused to hand over the stored key (device locked); carries the OSStatus.
     case apiKeyInaccessible(OSStatus)
     case invalidAPIKey
-    /// The base URL and path could not form a request URL (carries the offending string).
+    /// Invalid request URL. The client supplies a redacted endpoint description.
     case invalidEndpoint(String)
     /// The API rejected the request (HTTP 400) and this carries its message, or the
     /// client refused it before sending: a conversation that ends on an assistant

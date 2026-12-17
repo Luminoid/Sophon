@@ -152,7 +152,8 @@
         package static func preparedForJPEG(_ image: UIImage, maxDimension: CGFloat) -> UIImage {
             let pixelSize = CGSize(width: image.size.width * image.scale, height: image.size.height * image.scale)
             let longEdge = max(pixelSize.width, pixelSize.height)
-            let needsResize = longEdge > maxDimension
+            let pixelCap = max(1, maxDimension.rounded(.down))
+            let needsResize = longEdge > pixelCap
             // An upright, opaque image within the cap is encoded as it is. A
             // rotated one is redrawn even then: the JPEG would otherwise carry the
             // rotation as an EXIF tag, which not every provider applies. So is one
@@ -162,9 +163,9 @@
             guard needsResize || image.imageOrientation != .up || hasAlpha(image) else { return image }
             guard longEdge > 0 else { return image }
 
-            let ratio = needsResize ? maxDimension / longEdge : 1
-            let newSize = CGSize(width: (pixelSize.width * ratio).rounded(), height: (pixelSize.height * ratio).rounded())
-            guard newSize.width >= 1, newSize.height >= 1 else { return image }
+            let ratio = needsResize ? pixelCap / longEdge : 1
+            // Even a one-pixel strip must obey the cap on its long edge.
+            let newSize = CGSize(width: max(1, (pixelSize.width * ratio).rounded()), height: max(1, (pixelSize.height * ratio).rounded()))
             // Pin the renderer to scale 1 so its size means pixels: the default
             // format uses the device's screen scale, which would render a
             // "2048" cap as 6144 actual pixels on a 3x display. Opaque and

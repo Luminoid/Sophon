@@ -165,19 +165,20 @@ final class ImageInputViewController: ExampleGenerationPageViewController, PHPic
         resultTextView.text = nil
         let image = image
         let started = ContinuousClock.now
-        ExampleLog.info("Image Input: asking \(provider.title) (\(provider.client.currentModelID)) about a \(Self.pixelSize(of: image)) image")
+        ExampleLog.info("Image Input: asking \(provider.title) (\(provider.logModelID)) about a \(Self.pixelSize(of: image)) image")
         // A cancelled task must not touch UI afterwards: a newer question owns
         // the result view and button by then.
         generateTask = Task { [weak self] in
             do {
                 let parts = try await provider.encodeImages([image])
+                try Task.checkCancellation()
                 // Media parts first: the model reads the question with the image already in view.
                 let message = LLMMessage(parts: parts + [.text(question)], role: .user)
                 let answer = try await provider.client.generateText(label: "exampleImage", contents: [message])
                 guard let self, !Task.isCancelled else { return }
                 // Read after the call: a retired model falls back to another one within it.
                 let modelID = provider.client.currentModelID
-                ExampleLog.info("Image Input: \(provider.title) (\(modelID)) answered in \(ExampleLog.elapsed(since: started)), \(answer.count) characters")
+                ExampleLog.info("Image Input: \(provider.title) answered in \(ExampleLog.elapsed(since: started)), \(answer.count) characters")
                 finishAsk()
                 showResult("\(provider.title) (\(modelID)): \(answer)")
             } catch {
@@ -185,7 +186,7 @@ final class ImageInputViewController: ExampleGenerationPageViewController, PHPic
                 finishAsk()
                 // A cancellation is the caller's doing, never a failure to show.
                 guard !(error is CancellationError) else { return }
-                ExampleLog.error("Image Input: \(provider.title) (\(provider.client.currentModelID)) failed", error: error)
+                ExampleLog.error("Image Input: \(provider.title) failed", error: error)
                 showResult("Error: \(describe(error, from: provider))", isError: true)
             }
         }
@@ -310,12 +311,18 @@ final class ImageInputViewController: ExampleGenerationPageViewController, PHPic
         picker.dismiss(animated: true)
         guard let itemProvider = results.first?.itemProvider, itemProvider.hasItemConformingToTypeIdentifier(UTType.image.identifier) else { return }
         loadTask?.cancel()
+        // An answer belongs to the previous image, even if it is still in flight.
+        generateTask?.cancel()
+        generateTask = nil
+        isAsking = false
+        resultTextView.text = nil
         showPhotoLoading()
         loadTask = Task { [weak self] in
             do {
                 let data = try await withCheckedThrowingContinuation { continuation in
                     Self.loadImageData(from: itemProvider) { continuation.resume(with: $0) }
                 }
+                try Task.checkCancellation()
                 let picked = try await Self.downsampledImage(from: data, maxPixelSize: LLMImageEncoder.maxImageDimension)
                 // A newer pick owns the preview and the button by then.
                 guard let self, !Task.isCancelled else { return }

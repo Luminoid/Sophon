@@ -11,6 +11,7 @@
 //
 
 import Foundation
+import SophonCore
 
 /// What an error body says, whatever shape it arrived in.
 struct OpenAIErrorPayload: Decodable {
@@ -50,10 +51,34 @@ struct OpenAIErrorPayload: Decodable {
         (message ?? "").lowercased()
     }
 
+    /// Volcengine Ark reports both account restrictions and unknown IDs as
+    /// HTTP 404. Neither tells us that a model has been retired.
+    enum ModelAccessIssue {
+        case activationRequired
+        case endpointRequired
+        case checkAccess
+    }
+
+    var modelAccessIssue: ModelAccessIssue? {
+        for marker in markers {
+            switch marker {
+            case "modelnotopen": return .activationRequired
+            case "invalidendpointormodel.modelidaccessdisabled": return .endpointRequired
+            case "invalidendpointormodel.notfound": return .checkAccess
+            default: continue
+            }
+        }
+        // Some proxies strip the code but preserve Ark's wording.
+        let text = loweredMessage
+        if text.contains("model or endpoint"), text.contains("do not have access") { return .checkAccess }
+        if text.contains("模型或者推理接入点"), text.contains("无权访问") { return .checkAccess }
+        return nil
+    }
+
     /// Codes and types providers use for an unknown or withdrawn model
-    /// (OpenAI, Groq, Mistral, Zhipu, Doubao, Alibaba).
+    /// (OpenAI, Groq, Mistral, Zhipu, Alibaba).
     private static let unknownModelMarkers: Set<String> = [
-        "model_not_found", "modelnotfound", "modelnotopen", "invalid_model", "model_decommissioned", "1211",
+        "model_not_found", "modelnotfound", "invalid_model", "model_decommissioned", "1211",
     ]
 
     /// Wordings that are about the model by themselves, for the providers
@@ -66,6 +91,7 @@ struct OpenAIErrorPayload: Decodable {
     ]
 
     var indicatesUnknownModel: Bool {
+        guard modelAccessIssue == nil else { return false }
         if markers.contains(where: Self.unknownModelMarkers.contains) { return true }
         let lowered = loweredMessage
         if Self.unknownModelPhrases.contains(where: lowered.contains) { return true }
@@ -122,7 +148,7 @@ struct OpenAIErrorPayload: Decodable {
     /// The type and code, for a log line that must not quote the message: a
     /// rejection of a key may echo part of it.
     var logLabel: String {
-        let parts = [type, code].compactMap(\.self).filter { !$0.isEmpty }
+        let parts = [type, code].compactMap(\.self).filter { !$0.isEmpty }.map(LLMDiagnostic.token)
         return parts.isEmpty ? "no error type" : parts.joined(separator: ", ")
     }
 }

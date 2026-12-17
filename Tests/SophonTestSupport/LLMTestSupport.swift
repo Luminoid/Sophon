@@ -74,7 +74,7 @@ public final class LLMInMemoryDefaults: UserDefaults, @unchecked Sendable {
 /// can assert on level and content.
 ///
 /// `record { }` runs its body under `SophonLog.withScopedConfiguration` with a
-/// `.debug` threshold and this recorder's handler, bound to the current task:
+/// configurable threshold (default `.debug`) and this recorder's handler, bound to the current task:
 /// it keeps the lines written inside the scope (child tasks and `Task { }`
 /// included, `Task.detached` not), so tests running in parallel never see
 /// each other's lines. It never touches the process-wide
@@ -92,16 +92,20 @@ public final class LLMLogRecorder: Sendable {
     private let lock = NSLock()
     private nonisolated(unsafe) var recorded: [Entry] = []
 
-    public init() {}
+    private let minimumLevel: SophonLogLevel
+
+    public init(minimumLevel: SophonLogLevel = .debug) {
+        self.minimumLevel = minimumLevel
+    }
 
     /// Runs `body`, recording the lines it writes.
     public func record<R>(_ body: () throws -> R) rethrows -> R {
-        try SophonLog.withScopedConfiguration(minimumLevel: .debug, handler: handler, body)
+        try SophonLog.withScopedConfiguration(minimumLevel: minimumLevel, handler: handler, body)
     }
 
     /// Runs `body`, recording the lines it writes, on the caller's actor.
     public nonisolated(nonsending) func record<R>(_ body: nonisolated(nonsending) () async throws -> R) async rethrows -> R {
-        try await SophonLog.withScopedConfiguration(minimumLevel: .debug, handler: handler, body)
+        try await SophonLog.withScopedConfiguration(minimumLevel: minimumLevel, handler: handler, body)
     }
 
     /// Every line recorded so far, in order.

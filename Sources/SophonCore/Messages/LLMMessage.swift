@@ -85,6 +85,27 @@ public struct LLMMessage: Sendable, Hashable, Encodable {
     /// The message's text and media, in the order the model reads them.
     public let parts: [LLMPart]
 
+    /// Provider continuation data is never included in the portable message's
+    /// encoding or its text. Only the originating client can recover it.
+    private var continuation: Continuation?
+
+    private struct Continuation: Sendable, Hashable, CustomDebugStringConvertible, CustomReflectable {
+        let owner: UUID
+        let value: String
+        var debugDescription: String { "<private>" }
+        var customMirror: Mirror { Mirror(self, children: [:]) }
+    }
+
+    package init(assistantText: String, continuation: String?, owner: UUID) {
+        self.init(parts: [.text(assistantText)], role: .assistant)
+        self.continuation = continuation.map { Continuation(owner: owner, value: $0) }
+    }
+
+    package func continuation(for owner: UUID?) -> String? {
+        guard let owner, continuation?.owner == owner, role == .assistant else { return nil }
+        return continuation?.value
+    }
+
     public init(parts: [LLMPart], role: LLMRole? = nil) {
         self.role = role
         self.parts = parts

@@ -25,8 +25,18 @@ struct OpenAIStatusMappingTests {
         OpenAIAPIClient(configuration: OpenAIClientConfiguration(keychainAccount: "com.sophon.tests.openAI", defaults: LLMTestSupport.makeDefaults()))
     }
 
+    private func makeMistral() -> MistralAPIClient {
+        MistralAPIClient(configuration: MistralClientConfiguration(keychainAccount: "com.sophon.tests.mistral", defaults: LLMTestSupport.makeDefaults()))
+    }
+
     /// The error `client` throws for `body` at `status`; the lines it logs go to `recorder`.
-    private func error(recording recorder: LLMLogRecorder = LLMLogRecorder(), _ client: GroqAPIClient, status: Int, body: String, headers: [String: String]? = nil) -> OpenAIError? {
+    private func error(
+        recording recorder: LLMLogRecorder = LLMLogRecorder(),
+        _ client: OpenAICompatibleClient<some OpenAICompatibleModel>,
+        status: Int,
+        body: String,
+        headers: [String: String]? = nil
+    ) -> OpenAIError? {
         recorder.record {
             do {
                 _ = try client.extractPlainTextResponse(data: Data(body.utf8), httpResponse: LLMTestSupport.makeHTTPResponse(status: status, headers: headers))
@@ -76,6 +86,40 @@ struct OpenAIStatusMappingTests {
             #expect(recorder.messages(at: .error).first?.hasPrefix("Groq API key rejected (HTTP 401, ") == true)
             #expect(!recorder.containsAnywhere("wxyz"), "no part of the key reaches a log line, public or private")
             #expect(!recorder.containsAnywhere("sk-proj"))
+        }
+    }
+
+    @Test
+    func `Credential errors at either level of a 2xx body never log or return the echoed key`() {
+        let bodies = [
+            #"{"error":{"code":400,"type":"invalid_api_key","message":"Bad credential sk-test-secret"}}"#,
+            #"{"error":{"code":401,"message":"Bad credential sk-test-secret"}}"#,
+            #"{"choices":[{"error":{"code":"403","message":"Bad API key sk-test-secret"}}]}"#,
+            #"{"error":{"code":"invalid_api_key","message":"Bad credential sk-test-secret"}}"#,
+            #"{"choices":[{"error":{"type":"authentication_error","message":"Rejected sk-test-secret"}}]}"#,
+        ]
+        for body in bodies {
+            let recorder = LLMLogRecorder()
+            let result = error(recording: recorder, makeGroq(), status: 200, body: body)
+            #expect(result?.kind == .invalidAPIKey)
+            #expect(result?.detail == nil)
+            #expect(!recorder.containsAnywhere("sk-test-secret"))
+        }
+    }
+
+    @Test
+    func `An ambiguous 403 or a rate limit can echo a key without rejecting it`() {
+        for (code, message) in [(403, "Denied sk-test-secret"), (429, "Rate limit for API key sk-test-secret")] {
+            let body = #"{"error":{"code":\#(code),"message":"\#(message)"}}"#
+            let recorder = LLMLogRecorder()
+            let result = error(recording: recorder, makeGroq(), status: 200, body: body)
+            guard case let .serverError(status, detail)? = result else {
+                Issue.record("Expected serverError(\(code))")
+                return
+            }
+            #expect(status == code)
+            #expect(detail.providerMessage == nil)
+            #expect(!recorder.containsAnywhere("sk-test-secret"))
         }
     }
 
@@ -168,6 +212,47 @@ struct OpenAIStatusMappingTests {
     }
 
     @Test(arguments: [
+        #"{"object":"error","message":"You need a subscription to access this API.","code":"2314","type":"billing_no_api_budget_configured","raw_status_code":402}"#,
+        #"{"error":{"code":2314}}"#,
+        #"{"error":{"type":"billing_no_api_budget_configured"}}"#,
+        #"{"code":"2306","message":"This organization needs a plan."}"#,
+    ])
+    func `Mistral accounts without API access get localized setup guidance and no retry`(body: String) throws {
+        let client = makeMistral()
+        let selected = client.currentModelID
+        let recorder = LLMLogRecorder()
+        let failure = try #require(error(recording: recorder, client, status: 402, body: body))
+        guard case .apiAccessRequired(provider: "Mistral") = failure else {
+            Issue.record("Expected Mistral API access guidance")
+            return
+        }
+        #expect(failure.kind == .insufficientQuota)
+        #expect(!failure.isRetryable)
+        #expect(client.currentModelID == selected)
+        let description = try #require(failure.errorDescription)
+        #expect(description.contains("Mistral") && description.contains("API"))
+        #expect(!description.contains("openai.error.") && !description.contains("%@"))
+        #expect(description != OpenAIError.insufficientQuota.errorDescription)
+        #expect(!recorder.contains("insufficient credit"))
+    }
+
+    @Test
+    func `Mistral access guidance does not replace depleted credit, activation or other providers' errors`() {
+        let client = makeMistral()
+        let depleted = #"{"code":"2308","type":"billing_wallet_depleted"}"#
+        let pending = #"{"code":"2306","type":"billing_api_tier_pending"}"#
+        if case .insufficientQuota? = error(client, status: 402, body: depleted) {} else {
+            Issue.record("Expected exhausted credit")
+        }
+        if case .apiAccessRequired? = error(client, status: 403, body: pending) {
+            Issue.record("An activation pending on HTTP 403 is not a missing plan")
+        }
+        if case .insufficientQuota? = error(makeGroq(), status: 402, body: #"{"code":2314}"#) {} else {
+            Issue.record("Another provider can reuse the same code")
+        }
+    }
+
+    @Test(arguments: [
         #"{"error":{"message":"You exceeded your current quota","type":"insufficient_quota","code":"insufficient_quota"}}"#,
         #"{"error":{"message":"Your credit balance is exhausted","type":"insufficient_quota","code":"credit_balance_exhausted"}}"#,
         #"{"error":{"message":"Spend limit reached","type":"invalid_request_error","code":"project_spend_limit_exceeded"}}"#,
@@ -223,7 +308,7 @@ struct OpenAIStatusMappingTests {
     }
 
     @Test
-    func `A 429 log line carries the provider's message privately, and the error carries it with the wait and the request ID`() {
+    func `A 429 error returns provider details and only logs them privately at debug`() {
         let recorder = LLMLogRecorder()
         let message = "Rate limit reached for model in organization org on tokens per minute"
         let body = #"{"error":{"message":"\#(message)","type":"tokens","code":"rate_limit_exceeded"}}"#
@@ -233,8 +318,23 @@ struct OpenAIStatusMappingTests {
             return
         }
         #expect(recorder.messages(at: .warning) == ["Groq API rate limited (HTTP 429, tokens, rate_limit_exceeded, request req_42); the server asks for 12s"])
-        #expect(recorder.entries(at: .warning).first?.privateDetail == message)
+        #expect(!recorder.contains(message))
+        #expect(recorder.entries(at: .debug).map(\.privateDetail) == [message])
+        #expect(recorder.entries.allSatisfy { $0.level == .debug || $0.privateDetail == nil })
         #expect(detail == LLMErrorDetail(providerMessage: message, retryAfter: 12, requestID: "req_42"))
+    }
+
+    @Test
+    func `A rate limit naming an API key preserves the wait without forwarding the key`() {
+        let recorder = LLMLogRecorder()
+        let body = #"{"error":{"message":"Rate limit for API key sk-test-secret","code":"rate_limit_exceeded"}}"#
+        guard case let .rateLimited(detail)? = error(recording: recorder, makeGroq(), status: 429, body: body, headers: ["Retry-After": "7"]) else {
+            Issue.record("Expected rateLimited")
+            return
+        }
+        #expect(detail.providerMessage == nil)
+        #expect(detail.retryAfter == 7)
+        #expect(!recorder.containsAnywhere("sk-test-secret"))
     }
 
     // MARK: - Error Bodies
@@ -266,7 +366,7 @@ struct OpenAIStatusMappingTests {
         #expect(OpenAIErrorBody.parse(Data()) == nil)
     }
 
-    @Test(arguments: ["modelnotopen", "ModelNotOpen", "invalid_model", "1211", "model_not_found", "model_decommissioned"])
+    @Test(arguments: ["invalid_model", "1211", "model_not_found", "model_decommissioned"])
     func `Every unknown-model marker is recognized`(marker: String) {
         #expect(OpenAIErrorPayload(message: "x", code: marker).indicatesUnknownModel)
         #expect(OpenAIErrorPayload(message: "x", type: marker).indicatesUnknownModel)
@@ -285,6 +385,26 @@ struct OpenAIStatusMappingTests {
         #expect(!OpenAIErrorPayload(message: message).indicatesUnknownModel)
     }
 
+    @Test
+    func `Ark activation and endpoint access errors take precedence over missing model wording`() {
+        let message = "The model or endpoint ep-x does not exist or you do not have access to it."
+        let issues: [String: OpenAIErrorPayload.ModelAccessIssue] = [
+            "ModelNotOpen": .activationRequired,
+            "InvalidEndpointOrModel.NotFound": .checkAccess,
+            "InvalidEndpointOrModel.ModelIDAccessDisabled": .endpointRequired,
+        ]
+        for (marker, expected) in issues {
+            #expect(OpenAIErrorPayload(message: message, code: marker).modelAccessIssue == expected)
+            #expect(!OpenAIErrorPayload(message: message, code: marker).indicatesUnknownModel)
+            #expect(!OpenAIErrorPayload(message: "Model Not Exist", type: marker.lowercased()).indicatesUnknownModel)
+        }
+        for wording in [message, "模型或者推理接入点 ep-x 不存在或者您无权访问它。"] {
+            let payload = OpenAIErrorPayload(message: wording)
+            #expect(payload.modelAccessIssue == .checkAccess)
+            #expect(!payload.indicatesUnknownModel)
+        }
+    }
+
     /// The wordings providers answer an unknown or withdrawn model with.
     /// Written from each provider's documented error shape, not captured live:
     /// an unknown-model answer needs a working key.
@@ -292,7 +412,6 @@ struct OpenAIStatusMappingTests {
         "The model does not exist",
         "The model `gpt-x` does not exist or you do not have access to it.",
         "Model Not Exist",
-        "The model or endpoint ep-x does not exist or you do not have access to it.",
         "The model `llama-x` has been decommissioned and is no longer supported.",
         "No endpoints found for vendor/some-model:free.",
         "vendor/some-model is not a valid model ID",
@@ -313,13 +432,49 @@ struct OpenAIStatusMappingTests {
     }
 
     @Test
-    func `A body that is no API error is quoted in the private part only`() {
+    func `A gateway page is only visible as a private debug excerpt`() {
         let recorder = LLMLogRecorder()
         if case .serverError(502, _)? = error(recording: recorder, makeGroq(), status: 502, body: "<html>Bad Gateway</html>") {} else {
             Issue.record("Expected serverError(502)")
         }
         #expect(recorder.messages(at: .error) == ["Groq API server error (HTTP 502, no error body)"])
-        #expect(recorder.entries(at: .error).first?.privateDetail == "body is not an API error: <html>Bad Gateway</html>")
+        #expect(!recorder.contains("Bad Gateway"))
+        #expect(recorder.entries(at: .debug).map(\.privateDetail) == ["<html>Bad Gateway</html>"])
+        #expect(recorder.entries(at: .error).first?.privateDetail == nil)
+    }
+
+    @Test(arguments: [
+        (502, #"{"error":{"code":"403","message":"sensitive fixture"}}"#),
+        (502, #"{"error":{"type":"authentication_error","message":"sensitive fixture"}}"#),
+        (502, #"{"metadata":{"text":"sensitive fixture"}}"#),
+        (200, #"{"error":{"code":502,"type":"moderation_flagged","message":"sensitive fixture"}}"#),
+        (200, #"{"error":{"code":407,"message":"sensitive fixture"}}"#),
+        (200, #"{"id":"unsafe id","error":{"code":502,"message":"sensitive fixture"}}"#),
+        (200, #"{"choices":[{"message":{"refusal":"sensitive fixture"},"finish_reason":"content_filter"}]}"#),
+    ])
+    func `Diagnostics omit authentication and moderation details, unknown JSON and unsafe metadata`(status: Int, body: String) {
+        let recorder = LLMLogRecorder()
+        _ = error(recording: recorder, makeGroq(), status: status, body: body)
+        #expect(!recorder.containsAnywhere("sensitive fixture"))
+        #expect(recorder.entries(at: .debug).isEmpty)
+    }
+
+    @Test
+    func `Model list diagnostics suppress an unmarked credential echoed by a gateway`() async throws {
+        let host = "model-list-diagnostic.test.invalid"
+        var endpoint = GroqModel.defaultEndpoint
+        endpoint.baseURL = try #require(URL(string: "https://\(host)/v1"))
+        let configuration = GroqClientConfiguration(keychainAccount: "com.sophon.tests.groq", endpoint: endpoint, defaults: LLMTestSupport.makeDefaults())
+        let client = GroqAPIClient(configuration: configuration, session: LLMMockURLProtocol.makeSession())
+        let body = #"{"error":{"message":"Gateway rejected opaquecredentialfixture"}}"#
+        LLMMockURLProtocol.setStubs([.init(statusCode: 502, json: body)], for: host)
+        let recorder = LLMLogRecorder()
+        do {
+            _ = try await recorder.record { try await client.listModels(apiKey: "opaquecredentialfixture") }
+            Issue.record("Expected a model list error")
+        } catch OpenAIError.serverError(502, _) {}
+        #expect(recorder.contains("HTTP 502"))
+        #expect(!recorder.containsAnywhere("opaquecredentialfixture"))
     }
 
     @Test(arguments: [401, 403])
@@ -356,11 +511,14 @@ struct OpenAIStatusMappingTests {
         defaults.set("gptOSS120B", forKey: "ai.groqModel")
         let body = #"{"error":{"message":"The model `some/pinned-model` does not exist or you do not have access to it.","type":"invalid_request_error","code":"model_not_found"}}"#
 
-        guard case let .pinnedModelRetired(name)? = error(makeGroq(defaults: defaults), status: 404, body: body) else {
+        let recorder = LLMLogRecorder()
+        let result = error(recording: recorder, makeGroq(defaults: defaults), status: 404, body: body, headers: ["x-request-id": "unknown-model-id"])
+        guard case let .pinnedModelRetired(name)? = result else {
             Issue.record("Expected pinnedModelRetired")
             return
         }
         #expect(name == "some/pinned-model", "the error names the model that failed")
+        #expect(recorder.contains("model_not_found, request unknown-model-id"))
         #expect(defaults.string(forKey: "ai.groqModel") == "gptOSS120B")
     }
 
@@ -429,14 +587,14 @@ struct OpenAIStatusMappingTests {
     @Test
     func `A fallback outside the app's roster resets to a model the app offers`() {
         let defaults = LLMTestSupport.makeDefaults()
-        defaults.set("nemotron35LightningFree", forKey: "ai.openRouterModel")
+        defaults.set("nemotron35SuperVLFree", forKey: "ai.openRouterModel")
         // A free-only roster: the catalog's fallback, the paid router, is not in it.
         let configuration = OpenRouterClientConfiguration(
             keychainAccount: "com.sophon.tests.openRouter", defaults: defaults, availableModels: OpenRouterModel.currentFreeTier
         )
         let client = OpenRouterAPIClient(configuration: configuration)
         // OpenRouter's error object carries a message and a numeric code, no type.
-        let body = #"{"error":{"message":"No endpoints found for nvidia/nemotron-3.5-lightning:free.","code":404}}"#
+        let body = #"{"error":{"message":"No endpoints found for nvidia/nemotron-3.5-super-vl:free.","code":404}}"#
 
         #expect(throws: OpenAIError.self) {
             _ = try client.extractPlainTextResponse(data: Data(body.utf8), httpResponse: LLMTestSupport.makeHTTPResponse(status: 404))
@@ -445,11 +603,20 @@ struct OpenAIStatusMappingTests {
         #expect(client.currentModelID == "openrouter/free")
     }
 
+    @Test
+    func `Provider labels and request IDs cannot inject messages or credentials into logs`() {
+        let recorder = LLMLogRecorder()
+        let body = #"{"error":{"message":"private text","type":"name@example.test","code":"sk-example"}}"#
+        _ = error(recording: recorder, makeGroq(), status: 500, body: body, headers: ["x-request-id": "private@example.test"])
+        #expect(recorder.contains("HTTP 500"))
+        #expect(!recorder.containsAnywhere("private"))
+        #expect(!recorder.containsAnywhere("example"))
+    }
+
     // MARK: - Response States
 
     @Test
     func `A refusal's text never reaches a public line`() {
-        // The text itself goes to a private debug line, below the default threshold.
         let recorder = LLMLogRecorder()
         let body = #"{"id":"chatcmpl-1","choices":[{"message":{"content":null,"refusal":"I can't help with the letter you wrote to Dana"},"finish_reason":"stop"}]}"#
         if case .contentBlocked("refusal")? = error(recording: recorder, makeGroq(), status: 200, body: body) {} else {
@@ -457,12 +624,16 @@ struct OpenAIStatusMappingTests {
         }
         #expect(recorder.messages(at: .warning) == ["Groq refused the request; request chatcmpl-1"])
         #expect(!recorder.contains("Dana"))
+        #expect(recorder.entries(at: .debug).map(\.privateDetail) == ["I can't help with the letter you wrote to Dana"])
     }
 
     @Test(arguments: [("length", "truncated"), ("model_length", "truncated"), ("content_filter", "filtered"), ("sensitive", "filtered")])
     func `Finish reasons for a cut or filtered answer are recognized across providers`(reason: String, outcome: String) {
         let body = #"{"choices":[{"message":{"content":"partial"},"finish_reason":"\#(reason)"}]}"#
-        let error = error(makeGroq(), status: 200, body: body)
+        let recorder = LLMLogRecorder()
+        let error = error(recording: recorder, makeGroq(), status: 200, body: body)
+        #expect(!recorder.contains("partial"))
+        #expect(recorder.entries(at: .debug).map(\.privateDetail) == (outcome == "truncated" ? ["partial"] : []))
         switch (outcome, error) {
         case ("truncated", .responseTruncated?), ("filtered", .contentBlocked("content_filter")?): break
         default: Issue.record("\(reason) should be \(outcome), got \(String(describing: error))")
@@ -477,11 +648,13 @@ struct OpenAIStatusMappingTests {
             Issue.record("Expected invalidResponse(.unexpectedFinish) for \(reason)")
         }
         #expect(recorder.messages(at: .warning) == ["Groq response ended early (\(reason))"])
+        #expect(!recorder.contains("partial"))
+        #expect(recorder.entries(at: .debug).map(\.privateDetail) == ["partial"])
     }
 
     /// OpenRouter's documented shapes for a provider that failed upstream, not captured live.
     @Test(arguments: [
-        (#"{"id":"gen-1","error":{"code":502,"message":"Provider returned error for the user's prompt"}}"#, 502),
+        (#"{"id":"gen-1","error":{"code":502,"message":"Provider returned error","metadata":{"raw":"hidden fixture"}}}"#, 502),
         (#"{"id":"gen-1","choices":[{"message":{"content":"par"},"finish_reason":"error","error":{"code":"503","message":"Upstream overloaded"}}]}"#, 503),
         (#"{"id":"gen-1","error":{"code":"server_error","message":"Something broke"}}"#, 500),
         (#"{"id":"gen-1","error":"Something broke"}"#, 500),
@@ -498,7 +671,10 @@ struct OpenAIStatusMappingTests {
         #expect(detail.providerMessage != nil)
         #expect(detail.requestID == "gen-1")
         #expect(recorder.messages(at: .error) == ["Groq API error in an HTTP 200 body (code \(code)); request gen-1"])
-        #expect(!recorder.contains("prompt"), "the provider's message stays in the private part")
+        #expect(!recorder.containsAnywhere("hidden fixture"))
+        #expect(!recorder.contains(detail.providerMessage ?? ""))
+        #expect(recorder.entries(at: .debug).map(\.privateDetail) == [detail.providerMessage])
+        #expect(recorder.entries(at: .error).first?.privateDetail == nil)
     }
 
     @Test
@@ -523,7 +699,7 @@ struct OpenAIStatusMappingTests {
             Issue.record("Expected invalidResponse(.undecodableEnvelope)")
         }
         #expect(recorder.messages(at: .error) == ["Failed to decode the Groq response (HTTP 200, 16 bytes): data corrupted at the top level"])
-        #expect(recorder.entries(at: .error).first?.privateDetail?.hasPrefix("Data corrupted") == true)
+        #expect(recorder.entries(at: .error).first?.privateDetail == nil)
     }
 
     @Test

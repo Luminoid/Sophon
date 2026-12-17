@@ -301,7 +301,7 @@ struct LLMModelStoreTests {
         #expect(apply("fake-beta") == .alreadyReset)
         #expect(apply("fake-alpha") == .reset(to: .alpha), "nothing else is offered")
         #expect(recorder.messages(at: .warning) == [
-            "Fake model 'pinned-model' returned 404 (retired); the stored selection 'fake-beta' is kept",
+            "Fake model 'custom' returned 404 (retired); the stored selection 'fake-beta' is kept",
             "Fake model 'fake-beta' returned 404 (retired); reset selection to fake-alpha",
             "Fake model 'fake-beta' returned 404 (retired); an earlier call already moved the selection to fake-alpha",
             "Fake model 'fake-alpha' returned 404 (retired); no other model is offered, so the selection is kept",
@@ -416,7 +416,7 @@ struct LLMModelStoreTests {
     }
 
     @Test
-    func `An unknown storage key logs which key fell back`() {
+    func `An unknown storage key falls back without quoting the value`() {
         let defaults = Self.makeDefaults()
         let key = "test.model.unknown.\(UUID().uuidString)"
         defaults.set("no-such-model", forKey: key)
@@ -432,6 +432,48 @@ struct LLMModelStoreTests {
         recorder.record {
             #expect(store.current == .alpha)
         }
-        #expect(recorder.messages(at: .notice) == ["\(key): using fake-alpha in place of storage key 'no-such-model'; the stored key names no known model (successor chain or stand-in)"])
+        #expect(recorder.messages(at: .notice) == ["\(key): using fake-alpha in place of an unknown storage key; the stored key names no known model (successor chain or stand-in)"])
+    }
+}
+
+extension LLMModelStoreTests {
+    @Test
+    func `Feed additions are opt in and exclude all compiled IDs even hidden and retired ones`() throws {
+        let json = #"{"schemaVersion":1,"revision":7,"providers":{"demo":["fake-alpha","fake-gamma","fake-legacy","fake-loop-a","new"],"demo.china":["local"]}}"#
+        let snapshot = try LLMModelFeed.Snapshot(data: Data(json.utf8))
+        let store = Self.makeStore(defaults: Self.makeDefaults(), availableModels: [.alpha, .beta])
+        let options = snapshot.catalogAdditions(for: FakeModel.self, provider: "demo")
+        #expect(options == [.custom("new")])
+        #expect(snapshot.catalogAdditions(for: FakeModel.self, provider: "demo.china") == [.custom("local")])
+        #expect(snapshot.catalogAdditions(for: FakeModel.self, provider: "missing").isEmpty)
+        #expect(store.current == .beta)
+        try store.select(#require(options.first))
+        #expect(store.current == .custom("new"))
+        #expect(!store.current.info.supportsTemperature)
+        #expect(store.resolvedFallback == .alpha)
+    }
+}
+
+extension LLMModelStoreTests {
+    @Test(arguments: ["", " ", "sk-example", "gsk_example", "AIzaExample", "org/sk-example", "ghp_example", "token@example.test", "a/../b", "a//b", "bad\nid", String(repeating: "a", count: 257)])
+    func `Unsafe pasted or previously saved IDs are never used`(id: String) {
+        let defaults = Self.makeDefaults()
+        let store = Self.makeStore(defaults: defaults)
+        store.select(.custom("org/safe:free"))
+        store.select(.custom(id))
+        #expect(store.current == .custom("org/safe:free"))
+        #expect(defaults.string(forKey: store.customModelDefaultsKey) == "org/safe:free")
+        defaults.set(id, forKey: store.customModelDefaultsKey)
+        #expect(store.current == .alpha)
+    }
+
+    @Test
+    func `Model IDs support provider paths and fine-tuning IDs while unsafe provider labels are redacted`() {
+        for id in ["tunedModels/model-v2", "org/model:free", "ft:gpt-4.1:team:name:abc", "glm-5.3-flash"] {
+            #expect(LLMModelID.isSafeForSelection(id))
+        }
+        for value in ["user@example.test", "sk-example", "a\nb", "error message", "https://example.test/key?x=y"] {
+            #expect(LLMDiagnostic.token(value) == "redacted")
+        }
     }
 }

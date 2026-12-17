@@ -194,7 +194,14 @@ struct LLMHTTPTests {
         let (data, response) = try await Self.perform([.init(statusCode: 503, json: #"{"ok":false}"#)], recorder: recorder)
         #expect(data == Data(#"{"ok":false}"#.utf8))
         #expect(response.statusCode == 503, "a status is the caller's to classify, not a transport failure")
-        #expect(recorder.entries.isEmpty)
+        let debug = recorder.entries(at: .debug)
+        #expect(debug.first?.message.contains("GET start") == true)
+        #expect(debug.first?.privateDetail == "https://\(Self.host)")
+        #expect(debug.last?.message.contains("HTTP 503 in ") == true)
+        #expect(debug.last?.message.contains("response bytes") == true)
+        #expect(!recorder.containsAnywhere("/v1/thing"))
+        #expect(!recorder.containsAnywhere("secret"))
+        #expect(!recorder.containsAnywhere("false"))
     }
 
     @Test
@@ -222,8 +229,10 @@ struct LLMHTTPTests {
         #expect(errors.count == 1)
         #expect(errors.first?.message == "Fake API request failed (GET, 0 request bytes) [NSURLErrorDomain -1001]", "the URLError code, never its localized text")
         #expect(errors.first?.category == "Core")
-        #expect(errors.first?.privateDetail?.hasPrefix("\(Self.host)/v1/thing") == true, "the location is private and leaves out the query")
-        #expect(errors.first?.privateDetail?.contains("token=secret") == false)
+        #expect(errors.first?.privateDetail == nil)
+        #expect(recorder.entries(at: .debug).first?.privateDetail == "https://\(Self.host)")
+        #expect(recorder.contains("transport ended after"))
+        #expect(!recorder.containsAnywhere("token=secret"))
     }
 
     @Test
@@ -250,5 +259,20 @@ struct LLMHTTPTests {
         #expect(session.configuration.timeoutIntervalForResource == 34)
         #expect(session.configuration.urlCache == nil)
         #expect(session.configuration.httpCookieStorage == nil)
+    }
+}
+
+extension LLMHTTPTests {
+    @Test
+    func `Only same-origin redirects can carry a request body and custom authorization headers`() throws {
+        let source = try #require(URL(string: "https://api.example.test/v1"))
+        let allowed = try #require(URL(string: "https://API.example.test:443/v2?cursor=next"))
+        #expect(LLMHTTP.allowsRedirect(from: source, to: allowed))
+        for url in ["http://api.example.test", "https://api.example.test:8443", "https://other.example.test", "https://name:pass@api.example.test"] {
+            let target = try #require(URL(string: url))
+            #expect(!LLMHTTP.allowsRedirect(from: source, to: target))
+        }
+        #expect(LLMHTTP.endpointDescription("https://api.example.test/private?token=secret") == "https://api.example.test")
+        #expect(LLMHTTP.endpointDescription("https://name:pass@api.example.test") == "invalid URL")
     }
 }

@@ -44,8 +44,8 @@ public struct GeminiClientConfiguration: Sendable, LLMProviderConfiguration {
     /// Base URL of the models collection; `<model>:generateContent` and the
     /// listing query are appended. Normalized to exactly one trailing slash,
     /// so both `.../v1beta/models` and `.../v1beta/models/` work. An http(s)
-    /// URL with a host and no query string; anything else fails the request
-    /// with `GeminiError.invalidEndpoint`.
+    /// URL must have a host and omit credentials, query and fragment.
+    /// Invalid bases fail with `GeminiError.invalidEndpoint`.
     public var apiBaseURL: String {
         didSet { apiBaseURL = LLMHTTP.normalizedBaseURL(apiBaseURL) }
     }

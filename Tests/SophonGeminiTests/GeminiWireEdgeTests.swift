@@ -40,10 +40,11 @@ struct GeminiWireEdgeTests {
     // MARK: - Requests
 
     @Test
-    func `System messages are lifted into system_instruction with their parts intact`() throws {
+    func `System instructions keep only text in order and user turns keep media`() throws {
         let contents = [
             GeminiContent(parts: [.inlineData(mimeType: "image/png", data: "QUJD"), .text("Answer about this chart.")], role: .system),
-            GeminiContent(parts: [.text("What is the peak?")], role: .user),
+            GeminiContent(parts: [.text("Use months.")], role: .system),
+            GeminiContent(parts: [.inlineData(mimeType: "image/png", data: "REVG"), .text("What is the peak?")], role: .user),
             GeminiContent(parts: [.text("March.")], role: .assistant),
             GeminiContent(parts: [.text("And the low?")], role: .user),
         ]
@@ -51,10 +52,24 @@ struct GeminiWireEdgeTests {
 
         let instruction = try #require(body["system_instruction"] as? [String: Any])
         #expect(instruction["role"] == nil)
-        #expect((instruction["parts"] as? [[String: Any]])?.count == 2, "Gemini takes media in a system instruction")
+        #expect(instruction["parts"] as? [[String: String]] == [["text": "Answer about this chart."], ["text": "Use months."]])
 
         let turns = try #require(body["contents"] as? [[String: Any]])
-        #expect(turns.compactMap { $0["role"] as? String } == ["user", "model", "user"])
+        try #require(turns.compactMap { $0["role"] as? String } == ["user", "model", "user"])
+        let userParts = try #require(turns[0]["parts"] as? [[String: Any]])
+        try #require(userParts.count == 2)
+        #expect(userParts[0]["inlineData"] as? [String: String] == ["mimeType": "image/png", "data": "REVG"])
+        #expect(userParts[1]["text"] as? String == "What is the peak?")
+    }
+
+    @Test
+    func `A media-only system message leaves no empty instruction`() throws {
+        let contents = [
+            GeminiContent(parts: [.inlineData(mimeType: "application/pdf", data: "QUJD")], role: .system),
+            GeminiContent(parts: [.text("Hello")], role: .user),
+        ]
+        let body = try body(of: makeClient().buildMultiTurnRequest(contents: contents, apiKey: "k"))
+        #expect(body["system_instruction"] == nil)
     }
 
     @Test
@@ -72,13 +87,17 @@ struct GeminiWireEdgeTests {
         #expect(body["system_instruction"] == nil)
     }
 
-    @Test(arguments: ["", "   ", "generativelanguage.googleapis.com/v1beta/models", "https://host.test.invalid/models?tenant=a"])
+    @Test(arguments: [
+        "", "   ", "generativelanguage.googleapis.com/v1beta/models", "https://host.test.invalid/models?tenant=SECRET",
+        "https://host.test.invalid/models#SECRET", "https://user:SECRET@host.test.invalid/models",
+    ])
     func `A base URL that is no endpoint fails the request as invalidEndpoint`(baseURL: String) {
         let client = GeminiAPIClient(configuration: GeminiTestSupport.makeConfiguration(apiBaseURL: baseURL))
-        guard case .invalidEndpoint? = caught({ _ = try client.buildRequest(promptText: "hi", apiKey: "k") }) else {
+        guard case let .invalidEndpoint(description)? = caught({ _ = try client.buildRequest(promptText: "hi", apiKey: "k") }) else {
             Issue.record("Expected invalidEndpoint for '\(baseURL)'")
             return
         }
+        #expect(!description.contains("SECRET"))
     }
 
     // MARK: - API Key
@@ -119,6 +138,36 @@ struct GeminiWireEdgeTests {
     }
 
     @Test
+    func `Credential errors inside a successful HTTP response never log the echoed key`() {
+        let errors = [
+            #"{"code":401,"message":"Bad credential AIzaSy-secret"}"#,
+            #"{"code":403,"message":"The key AIzaSy-secret was reported as leaked"}"#,
+            #"{"code":400,"message":"Bad key AIzaSy-secret","details":[{"reason":"API_KEY_INVALID"}]}"#,
+        ]
+        for error in errors {
+            let body = Data(#"{"error":\#(error)}"#.utf8)
+            let recorder = LLMLogRecorder()
+            let result = caught(recording: recorder) {
+                _ = try makeClient().extractPlainTextResponse(data: body, httpResponse: LLMTestSupport.makeHTTPResponse(status: 200))
+            }
+            #expect(result?.kind == .invalidAPIKey)
+            #expect(result?.detail == nil)
+            #expect(!recorder.containsAnywhere("AIzaSy-secret"))
+        }
+    }
+
+    @Test
+    func `Invalid token usage cannot overflow a log line`() {
+        let response = LLMTestSupport.makeHTTPResponse(status: 200)
+        let body = Data(#"{"responseId":"r1","usageMetadata":{"promptTokenCount":-1,"candidatesTokenCount":\#(Int.max),"thoughtsTokenCount":1}}"#.utf8)
+        let metadata = GeminiAPIClient.responseMetadata(data: body, response: response)
+        #expect(metadata.logSuffix == "; request r1")
+
+        let thoughtsOnly = Data(#"{"usageMetadata":{"thoughtsTokenCount":12}}"#.utf8)
+        #expect(GeminiAPIClient.responseMetadata(data: thoughtsOnly, response: response).outputTokens == 12)
+    }
+
+    @Test
     func `Any other 400 stays an invalid request with the API's message`() {
         let body = Data(#"{"error":{"code":400,"message":"Invalid JSON payload received.","status":"INVALID_ARGUMENT"}}"#.utf8)
         guard case let .invalidRequest(message)? = caught({ _ = try makeClient().extractPlainTextResponse(data: body, httpResponse: LLMTestSupport.makeHTTPResponse(status: 400)) }) else {
@@ -154,8 +203,20 @@ struct GeminiWireEdgeTests {
         #expect(!recorder.containsAnywhere("SECRETKEY"), "no level carries any part of the body, public or private")
     }
 
+    @Test(arguments: [200, 400])
+    func `A wrapped authentication error has no debug detail`(status: Int) {
+        let recorder = LLMLogRecorder()
+        let body = Data(#"{"error":{"code":400,"message":"Account details","status":"INVALID_ARGUMENT","details":[{"reason":"API_KEY_EXPIRED"}]}}"#.utf8)
+        let error = caught(recording: recorder) {
+            _ = try makeClient().extractPlainTextResponse(data: body, httpResponse: LLMTestSupport.makeHTTPResponse(status: status))
+        }
+        #expect(error != nil)
+        #expect(!recorder.containsAnywhere("Account details"))
+        #expect(recorder.entries(at: .debug).isEmpty)
+    }
+
     @Test
-    func `A 429 log line carries the API's message privately, and the error carries it too`() {
+    func `A rate limit keeps the provider message in the error and private debug detail`() {
         let message = "Quota exceeded for quota metric 'Generate Content API requests per minute'."
         let body = Data(#"{"error":{"code":429,"message":"\#(message)","status":"RESOURCE_EXHAUSTED"}}"#.utf8)
         let recorder = LLMLogRecorder()
@@ -167,13 +228,51 @@ struct GeminiWireEdgeTests {
             return
         }
         #expect(recorder.messages(at: .warning) == ["Gemini API rate limited (HTTP 429, RESOURCE_EXHAUSTED)"])
-        #expect(recorder.entries(at: .warning).first?.privateDetail == message)
+        #expect(!recorder.contains(message))
+        #expect(recorder.entries(at: .debug).compactMap(\.privateDetail) == [message])
+        #expect(recorder.entries(at: .warning).allSatisfy { $0.privateDetail == nil })
         #expect(detail.providerMessage == message)
         #expect(detail.retryAfter == nil)
     }
 
+    @Test(arguments: [200, 500])
+    func `Provider status and messages containing sensitive text stay out of logs`(status: Int) {
+        let recorder = LLMLogRecorder()
+        let body = Data(#"{"error":{"code":500,"status":"AIzaSy-secret","message":"Private content"}}"#.utf8)
+        let error = caught(recording: recorder) {
+            _ = try makeClient().extractPlainTextResponse(data: body, httpResponse: LLMTestSupport.makeHTTPResponse(status: status))
+        }
+
+        guard case let .serverError(500, detail)? = error else {
+            Issue.record("Expected serverError(500)")
+            return
+        }
+        #expect(detail.providerMessage == "Private content")
+        #expect(recorder.contains("HTTP"))
+        #expect(!recorder.containsAnywhere("AIzaSy"))
+        #expect(!recorder.containsAnywhere("Private content"))
+    }
+
     @Test
-    func `A body that is no API error is quoted in the private part only`() {
+    func `A block reason is returned intact but sensitive metadata stays out of logs`() {
+        let recorder = LLMLogRecorder()
+        let body = Data(#"{"responseId":"AIzaSy-secret","promptFeedback":{"blockReason":"Dana shared a file"},"candidates":[{"content":{"parts":[{"text":"Private reply"}]}}]}"#.utf8)
+        let error = caught(recording: recorder) {
+            _ = try makeClient().extractPlainTextResponse(data: body, httpResponse: LLMTestSupport.makeHTTPResponse(status: 200))
+        }
+
+        guard case .contentBlocked("Dana shared a file")? = error else {
+            Issue.record("Expected contentBlocked")
+            return
+        }
+        #expect(recorder.contains("Gemini response blocked"))
+        #expect(!recorder.containsAnywhere("Dana"))
+        #expect(!recorder.containsAnywhere("AIzaSy"))
+        #expect(!recorder.containsAnywhere("Private reply"))
+    }
+
+    @Test
+    func `Unexpected HTML is available only in the private debug detail`() {
         let recorder = LLMLogRecorder()
         guard case .serverError(502, _)? = caught(recording: recorder, {
             _ = try makeClient().extractPlainTextResponse(data: Data("<html>Bad Gateway</html>".utf8), httpResponse: LLMTestSupport.makeHTTPResponse(status: 502))
@@ -182,7 +281,9 @@ struct GeminiWireEdgeTests {
             return
         }
         #expect(recorder.messages(at: .error) == ["Gemini API server error (HTTP 502)"])
-        #expect(recorder.entries(at: .error).first?.privateDetail == "body is not an API error: <html>Bad Gateway</html>")
+        #expect(!recorder.contains("Bad Gateway"))
+        #expect(recorder.entries(at: .error).allSatisfy { $0.privateDetail == nil })
+        #expect(recorder.entries(at: .debug).compactMap(\.privateDetail) == ["<html>Bad Gateway</html>"])
     }
 
     // MARK: - Retry Delay
@@ -269,7 +370,9 @@ struct GeminiWireEdgeTests {
         #expect(detail.providerMessage == Self.quotaMessage)
         #expect(detail.requestID == "req-9")
         #expect(recorder.messages(at: .error) == ["Gemini API daily quota exhausted (HTTP 429, RESOURCE_EXHAUSTED, quota \(Self.dailyQuotaID))"])
-        #expect(recorder.entries(at: .error).first?.privateDetail == Self.quotaMessage)
+        #expect(!recorder.contains("You exceeded your current quota"))
+        #expect(recorder.entries(at: .error).allSatisfy { $0.privateDetail == nil })
+        #expect(recorder.entries(at: .debug).first?.privateDetail?.hasPrefix("You exceeded your current quota") == true)
         #expect(recorder.messages(at: .warning).isEmpty, "no rate-limit line")
     }
 
@@ -359,6 +462,28 @@ struct GeminiWireEdgeTests {
 
     // MARK: - Finish Reasons
 
+    @Test(arguments: ["MAX_TOKENS", "SAFETY", "OTHER"])
+    func `A partial reply includes only visible text in private debug detail`(reason: String) {
+        let recorder = LLMLogRecorder()
+        let body = Data(#"""
+        {"candidates":[{"content":{"parts":[
+          {"text":"hidden reasoning","thought":true},{"text":"visible reply","thoughtSignature":"secret signature"},
+          {"inlineData":{"data":"image data"}}
+        ]},"finishReason":"\#(reason)"}]}
+        """#.utf8)
+        let failure = caught(recording: recorder) {
+            _ = try makeClient().extractPlainTextResponse(data: body, httpResponse: LLMTestSupport.makeHTTPResponse(status: 200))
+        }
+
+        #expect(failure != nil)
+        #expect(!recorder.contains("visible reply"))
+        #expect(recorder.entries(at: .debug).compactMap(\.privateDetail) == ["visible reply"])
+        #expect(recorder.entries(at: .warning).allSatisfy { $0.privateDetail == nil })
+        #expect(!recorder.containsAnywhere("hidden reasoning"))
+        #expect(!recorder.containsAnywhere("secret signature"))
+        #expect(!recorder.containsAnywhere("image data"))
+    }
+
     @Test(arguments: ["SAFETY", "RECITATION", "LANGUAGE", "BLOCKLIST", "PROHIBITED_CONTENT", "SPII", "IMAGE_SAFETY", "ESCALATION", "PUP_LIMITED_DISABLED"])
     func `A refused candidate is content blocked, with the reason`(reason: String) {
         let body = GeminiTestSupport.responseBody(text: "partial", finishReason: reason)
@@ -411,14 +536,21 @@ struct GeminiWireEdgeTests {
             return
         }
         #expect(recorder.messages(at: .error).first?.hasPrefix("Failed to decode the Gemini response (HTTP 200, 16 bytes): data corrupted at the top level") == true)
+        #expect(!recorder.contains("upstream timeout"))
+        #expect(recorder.entries(at: .error).allSatisfy { $0.privateDetail == nil })
 
         let inBody = Data(#"{"error":{"code":503,"message":"The model is overloaded.","status":"UNAVAILABLE"}}"#.utf8)
-        guard case let .serverError(code, detail)? = caught({ _ = try makeClient().extractPlainTextResponse(data: inBody, httpResponse: LLMTestSupport.makeHTTPResponse(status: 200)) }) else {
+        let embeddedRecorder = LLMLogRecorder()
+        guard case let .serverError(code, detail)? = caught(recording: embeddedRecorder, {
+            _ = try makeClient().extractPlainTextResponse(data: inBody, httpResponse: LLMTestSupport.makeHTTPResponse(status: 200))
+        }) else {
             Issue.record("Expected serverError")
             return
         }
         #expect(code == 503)
         #expect(detail.providerMessage == "The model is overloaded.")
+        #expect(!embeddedRecorder.contains("The model is overloaded."))
+        #expect(embeddedRecorder.entries(at: .debug).compactMap(\.privateDetail) == ["The model is overloaded."])
     }
 
     // MARK: - Retired Model

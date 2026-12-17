@@ -205,6 +205,19 @@ struct AnthropicRetryTests {
     }
 
     @Test
+    func `A gateway echoing a listing credential cannot expose it in debug detail`() async {
+        let recorder = LLMLogRecorder()
+        let body = #"{"error":{"type":"api_error","message":"Invalid value orchard-897-natural"}}"#
+        LLMMockURLProtocol.setStubs([.init(statusCode: 500, json: body)], for: Self.host)
+
+        await #expect(throws: AnthropicError.self) {
+            _ = try await recorder.record { try await makeClient().listModels(apiKey: "orchard-897-natural") }
+        }
+        #expect(recorder.contains("HTTP 500"))
+        #expect(!recorder.containsAnywhere("orchard-897-natural"))
+    }
+
+    @Test
     func `Listing stops after ten pages`() async throws {
         // The one stub repeats, so every page names a next one.
         LLMMockURLProtocol.setStubs([.init(statusCode: 200, json: #"{"data":[{"id":"claude-x"}],"has_more":true,"last_id":"claude-x"}"#)], for: Self.host)

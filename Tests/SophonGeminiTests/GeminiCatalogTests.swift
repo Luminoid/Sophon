@@ -21,7 +21,7 @@ struct GeminiCatalogTests {
         switch model {
         case .gemini25FlashLite, .gemini25Flash, .gemini25Pro, .gemini3Flash, .gemini31FlashLite,
              .gemini31Pro, .gemini35FlashLite, .gemini35Flash, .gemini36Flash, .gemini37Flash,
-             .gemini38Flash:
+             .gemini38Flash, .gemini4Carbon, .gemini4Hydrogen, .gemini4Neon:
             true
         case .custom:
             false
@@ -31,7 +31,7 @@ struct GeminiCatalogTests {
     @Test
     func `Catalog audit is clean`() {
         #expect(LLMCatalogAudit.violations(in: GeminiModel.self) == [])
-        #expect(GeminiModel.verifiedOn == LLMModelInfo.day(2026, 10, 10))
+        #expect(GeminiModel.verifiedOn == LLMModelInfo.day(2026, 12, 17))
     }
 
     /// Consumer apps persist these. A key may join the end of the list; none
@@ -41,26 +41,24 @@ struct GeminiCatalogTests {
         #expect(GeminiModel.allStandardCases.map(\.storageKey) == [
             "gemini25FlashLite", "gemini25Flash", "gemini25Pro", "gemini3Flash", "gemini31FlashLite",
             "gemini31Pro", "gemini35FlashLite", "gemini35Flash", "gemini36Flash", "gemini37Flash",
-            "gemini38Flash",
+            "gemini38Flash", "gemini4Carbon", "gemini4Hydrogen", "gemini4Neon",
         ])
         #expect(GeminiModel.allStandardCases.allSatisfy(Self.isPreset))
         #expect(!Self.isPreset(.custom("gemini-9-ultra")))
     }
 
-    /// Google names no replacement for gemini-2.5-pro (3.1 Pro is named only
-    /// for the retired 2.5 Pro preview IDs), so 2.5 Pro walks to the newest
-    /// free Flash model and no edge leaves the free tier. A new edge here is a
-    /// decision to make on purpose.
     @Test
     func `No successor edge leaves the free tier`() {
         #expect(LLMCatalogAudit.freeToPaidSuccessors(in: GeminiModel.self) == [])
         #expect(GeminiModel.gemini25Pro.successor == .gemini38Flash)
+        #expect(GeminiModel.gemini25Pro.info.pricing == GeminiModel.gemini38Flash.info.pricing)
+        #expect(GeminiModel.gemini25Flash.info.pricing == GeminiModel.gemini35FlashLite.info.pricing)
     }
 
     @Test
     func `The introductory Flash price carries its end date`() {
         let end = LLMModelInfo.day(2026, 12, 31)
-        for preset in [GeminiModel.gemini36Flash, .gemini37Flash, .gemini38Flash] {
+        for preset in [GeminiModel.gemini25Pro, .gemini36Flash, .gemini37Flash, .gemini38Flash] {
             #expect(preset.info.pricing?.validThrough == end)
         }
         #expect(GeminiModel.gemini35Flash.info.pricing?.validThrough == nil)
@@ -91,14 +89,17 @@ struct GeminiCatalogTests {
         #expect(!current.contains(.gemini31FlashLite))
         #expect(!current.contains(.gemini35Flash), "deprecated 2026-10-08, routed to 3.6 Flash")
         #expect(!current.contains(.gemini37Flash), "deprecated 2026-10-08, routed to 3.8 Flash")
-        #expect(!current.contains(.gemini25Flash), "the 2.5 family answers only projects that used it before 2026-09-18")
+        #expect(!current.contains(.gemini25Flash), "routed to 3.5 Flash-Lite since 2026-12-01")
         #expect(current.contains(.gemini31Pro))
         #expect(current.contains(.gemini38Flash))
     }
 
     @Test
     func `Generation and tier filters match the documented rosters`() {
-        #expect(GeminiModel.current(minimumGeneration: 3) == [.gemini31Pro, .gemini35FlashLite, .gemini36Flash, .gemini38Flash])
+        #expect(GeminiModel.current(minimumGeneration: 3) == [
+            .gemini31Pro, .gemini35FlashLite, .gemini36Flash, .gemini38Flash, .gemini4Carbon, .gemini4Hydrogen, .gemini4Neon,
+        ])
+        #expect(GeminiModel.currentFreeTier.filter { $0.info.generation == 4 } == [.gemini4Hydrogen])
         #expect(!GeminiModel.currentFreeTier.contains(.gemini31Pro))
         #expect(GeminiModel.currentFreeTier.contains(.gemini38Flash))
     }
@@ -114,13 +115,26 @@ struct GeminiCatalogTests {
         #expect(GeminiModel.gemini38Flash.info.lifecycle == .current)
     }
 
-    /// Since 3.6 Flash and 3.5 Flash-Lite, Google ignores `temperature`,
-    /// `top_p`, and `top_k` and warns that later generations answer them with
-    /// a 400, so those presets (and 3.5 Flash, now served by 3.6 Flash) are
-    /// sent none.
+    @Test
+    func `Gemini 4 models carry standard pricing and unified context limits`() {
+        let cases: [(GeminiModel, Double, Double)] = [
+            (.gemini4Carbon, 4, 20),
+            (.gemini4Hydrogen, 1.50, 7.50),
+            (.gemini4Neon, 3, 15),
+        ]
+        for (preset, input, output) in cases {
+            #expect(preset.info.pricing == LLMModelPricing(input: input, output: output))
+            #expect(preset.info.contextWindow == 1_048_576)
+            #expect(preset.info.supportsImageInput)
+        }
+    }
+
     @Test
     func `Sampling parameters are flagged per model generation`() {
-        let ignoring: [GeminiModel] = [.gemini35FlashLite, .gemini35Flash, .gemini36Flash, .gemini37Flash, .gemini38Flash]
+        let ignoring: [GeminiModel] = [
+            .gemini25Flash, .gemini25Pro, .gemini35FlashLite, .gemini35Flash, .gemini36Flash, .gemini37Flash, .gemini38Flash,
+            .gemini4Carbon, .gemini4Hydrogen, .gemini4Neon,
+        ]
         for preset in ignoring {
             #expect(!preset.info.supportsTemperature, "\(preset.modelID) ignores sampling parameters")
         }

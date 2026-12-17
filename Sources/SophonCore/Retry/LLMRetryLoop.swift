@@ -36,6 +36,8 @@ public enum LLMRetryLoop {
     /// A success writes one `.notice` line to `SophonLog`; a failure writes one
     /// `.error` summary (error kind, HTTP status, attempts, elapsed time,
     /// request size) before it is thrown. Lines go under the `Core` category.
+    /// This overload has no catalog, so public messages label both model IDs
+    /// `custom`. Private debug details can include the ID used for each attempt.
     public static func run<R>(
         providerName: String,
         label: String,
@@ -57,6 +59,7 @@ public enum LLMRetryLoop {
             canDownscaleImages: canDownscaleImages,
             category: .core,
             isolation: isolation,
+            logModelID: { _ in "custom" },
             buildRequest: buildRequest,
             perform: perform,
             decode: decode
@@ -77,6 +80,7 @@ public enum LLMRetryLoop {
         canDownscaleImages: Bool = true,
         category: SophonLog.Category,
         isolation: isolated (any Actor)? = #isolation,
+        logModelID: (String) -> String = LLMDiagnostic.token,
         metadata: (Data, HTTPURLResponse) -> LLMResponseMetadata,
         requestedModelOnStatuses: Set<Int>,
         buildRequest: (LLMRequestVariant) async throws -> URLRequest,
@@ -95,10 +99,12 @@ public enum LLMRetryLoop {
             canDownscaleImages: canDownscaleImages,
             category: category,
             isolation: isolation,
+            logModelID: logModelID,
             metadata: metadata,
             buildRequest: buildRequest,
             perform: { request in
                 let (data, response) = try await perform(request)
+                try Task.checkCancellation()
                 requestedModelID = requestedModelOnStatuses.contains(response.statusCode)
                     ? await LLMHTTP.modelID(inRequestBody: request.httpBody)
                     : nil
@@ -122,6 +128,7 @@ public enum LLMRetryLoop {
         canDownscaleImages: Bool = true,
         category: SophonLog.Category,
         isolation _: isolated (any Actor)? = #isolation,
+        logModelID: (String) -> String = LLMDiagnostic.token,
         metadata: (Data, HTTPURLResponse) -> LLMResponseMetadata = { _, response in LLMResponseMetadata(requestID: LLMHTTP.requestID(in: response)) },
         buildRequest: (LLMRequestVariant) async throws -> URLRequest,
         perform: (URLRequest) async throws -> (Data, HTTPURLResponse),
@@ -138,37 +145,48 @@ public enum LLMRetryLoop {
         while true {
             try Task.checkCancellation()
             attempts += 1
+            let attemptStarted = ContinuousClock.now
             var requestBytes: Int?
-            var lastExchange: (data: Data, response: HTTPURLResponse)?
+            var lastExchange: (data: Data, response: HTTPURLResponse, request: URLRequest)?
             // The one failure line per call, written just before the error leaves the loop.
             func logFailure(_ error: any Error) {
                 let exchange = lastExchange
                 let summary = FailureSummary(
                     error: error,
-                    modelID: modelID,
+                    modelID: logModelID(modelID),
                     attempts: attempts,
                     elapsed: elapsed(since: started),
                     requestBytes: requestBytes,
                     status: exchange?.response.statusCode,
-                    metadata: exchange.map { metadata($0.data, $0.response) }
+                    metadata: exchange.map { response in
+                        LLMDiagnostic.withRequest(response.request) { metadata(response.data, response.response).logSuffix }
+                    } ?? ""
                 )
                 // Summary only: a wrapped transport error's full description carries the failing URL
-                // with its query, and provider messages are already logged privately where they arrive.
+                // with its query, and provider messages can quote user input.
                 SophonLog.error(category, "\(call): \(summary.text) [\(SophonLog.describe(error).summary)]")
             }
 
             do {
                 let variant = LLMRequestVariant(useCompressedImages: compressImages, modelID: modelID)
                 let request = try await buildRequest(variant)
+                try Task.checkCancellation()
                 requestBytes = request.httpBody?.count ?? 0
+                if SophonLog.isLogging(.debug) {
+                    LLMDiagnostic.debugModel(category, "\(call): model selected for attempt \(attempts)", id: modelID, request: request)
+                }
                 let (data, response) = try await perform(request)
-                lastExchange = (data, response)
-                let result = try decode(data, response)
+                // A transport can still return a response after cancellation.
+                // Decoding a retired-model error would change the saved selection.
+                try Task.checkCancellation()
+                lastExchange = (data, response, request)
+                let result = try LLMDiagnostic.withRequest(request) { try decode(data, response) }
+                try Task.checkCancellation()
                 // The one happy-path line per call; failures are summarized before they leave.
                 if SophonLog.isLogging(.notice) {
-                    let retries = attempts > 1 ? " after \(attempts) attempts" : ""
-                    let details = metadata(data, response).logSuffix
-                    SophonLog.notice(category, "\(call): \(modelID) succeeded in \(elapsed(since: started)) (HTTP \(response.statusCode))\(retries)\(details)")
+                    let retries = attempts > 1 ? " after \(attempts) attempts; final attempt took \(elapsed(since: attemptStarted))" : ""
+                    let details = LLMDiagnostic.withRequest(request) { metadata(data, response).logSuffix }
+                    SophonLog.notice(category, "\(call): \(logModelID(modelID)) succeeded in \(elapsed(since: started)) (HTTP \(response.statusCode))\(retries)\(details)")
                 }
                 return result
             } catch let error as any LLMClientError {
@@ -180,7 +198,7 @@ public enum LLMRetryLoop {
                 if policy.retriesWithFallbackModelWhenRetired, error.isModelRetired, !triedFallbackModel,
                    fallbackModelID != modelID {
                     triedFallbackModel = true
-                    SophonLog.notice(category, "\(call): \(modelID) is retired; retrying with fallback model \(fallbackModelID)")
+                    SophonLog.notice(category, "\(call): \(logModelID(modelID)) is retired; retrying with fallback model \(logModelID(fallbackModelID))")
                     modelID = fallbackModelID
                     continue
                 }
@@ -222,7 +240,8 @@ public enum LLMRetryLoop {
                     // The policy keeps its own delays in range; the clamp also covers a policy
                     // type that computes the wait differently.
                     let delay = min(max(0, policy.backoffDelay(retry: transientRetries, retryAfter: retryAfter)), LLMRetryPolicy.delayCeiling)
-                    SophonLog.info(category, "\(call): transient error, retry \(transientRetries)/\(policy.maxRetries) in \(String(format: "%.1f", delay))s")
+                    let timing = "attempt \(attempts) took \(elapsed(since: attemptStarted))"
+                    SophonLog.info(category, "\(call): transient error, retry \(transientRetries)/\(policy.maxRetries) in \(String(format: "%.1f", delay))s (\(timing))")
                     try await Task.sleep(for: .seconds(delay))
                     continue
                 }
@@ -232,9 +251,8 @@ public enum LLMRetryLoop {
             } catch {
                 // Not a provider error: a cancellation, or a failure in the caller's own
                 // closures (a request body that would not encode, an app's builder).
-                if !LLMHTTP.isCancellation(error) {
-                    logFailure(error)
-                }
+                if Task.isCancelled || LLMHTTP.isCancellation(error) { throw CancellationError() }
+                logFailure(error)
                 throw error
             }
         }
@@ -250,7 +268,7 @@ public enum LLMRetryLoop {
 
 /// The public text of a failed call's summary line: model, attempts, elapsed
 /// time, error kind, HTTP status, request size, and what the response said
-/// about itself. The error's own description goes to the private part.
+/// about itself. The underlying error may contain private text and is omitted.
 private struct FailureSummary {
     let error: any Error
     let modelID: String
@@ -258,7 +276,7 @@ private struct FailureSummary {
     let elapsed: String
     let requestBytes: Int?
     let status: Int?
-    let metadata: LLMResponseMetadata?
+    let metadata: String
 
     var text: String {
         let clientError = error as? any LLMClientError
@@ -272,6 +290,6 @@ private struct FailureSummary {
             parts.append("server asked to wait \(String(format: "%.0f", retryAfter))s")
         }
         let attemptText = attempts == 1 ? "1 attempt" : "\(attempts) attempts"
-        return "\(modelID) failed after \(attemptText) in \(elapsed): \(kind) (\(parts.joined(separator: ", ")))\(metadata?.logSuffix ?? "")"
+        return "\(modelID) failed after \(attemptText) in \(elapsed): \(kind) (\(parts.joined(separator: ", ")))\(metadata)"
     }
 }

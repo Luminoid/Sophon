@@ -105,7 +105,8 @@ final class SettingsViewController: UIViewController, UITableViewDataSource, UIT
 
         // VoiceOver reads the text and the secondary text of the configuration; the cell adds no value of its own.
         var config = cell.defaultContentConfiguration()
-        config.text = row.provider.title
+        config.text = row.provider.taggedTitle
+        config.textProperties.numberOfLines = 0
         config.secondaryText = (row.isInUse ? "In use for the demos · " : "") + row.state.summary
         config.image = UIImage(systemName: row.isInUse ? "checkmark.circle.fill" : row.state.isAvailable ? "key.fill" : "key")
         cell.contentConfiguration = config

@@ -6,7 +6,7 @@
 [![CI](https://github.com/Luminoid/Sophon/actions/workflows/ci.yml/badge.svg)](https://github.com/Luminoid/Sophon/actions/workflows/ci.yml)
 [![License](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 
-LLM client for Swift. Sophon is a Swift Package for iOS 18+, macOS 15+, and Mac Catalyst that talks to Google Gemini, OpenAI and every OpenAI-compatible endpoint (Groq, Mistral, OpenRouter, DeepSeek, Qwen, GLM, Kimi, Doubao), and Anthropic's Claude through one kernel: schema-constrained structured output written once and encoded in each provider's dialect, configurable retry policies, model catalogs that carry lifecycle and free-tier metadata and fall back automatically when a provider retires a model, live model listing, and lenient decoding for the JSON that LLMs actually return. The request/retry/decoding kernel was extracted from three production iOS apps that each carried it as copy-pasted code, and it ships in all three today (see [Used in](#used-in)).
+LLM client for Swift. Sophon is a Swift Package for iOS 18+, macOS 15+, and Mac Catalyst that talks to Google Gemini, OpenAI and every OpenAI-compatible endpoint (Groq, Mistral, OpenRouter, DeepSeek, Qwen, GLM, Kimi, Doubao), and Anthropic's Claude through one kernel: schema-constrained structured output written once and encoded in each provider's dialect, configurable retry policies, model catalogs that carry lifecycle and free-tier metadata and fall back automatically when a provider retires a model, live model listing, optional [manual catalog updates](#manual-catalog-updates), and lenient decoding for the JSON that LLMs actually return. The request/retry/decoding kernel was extracted from three production iOS apps that each carried it as copy-pasted code, and it ships in all three today (see [Used in](#used-in)).
 
 > 智子, the proton-sized intelligence from *The Three-Body Problem*: it observes and reports.
 
@@ -14,9 +14,9 @@ LLM client for Swift. Sophon is a Swift Package for iOS 18+, macOS 15+, and Mac 
 
 | Product | Depends on | Contents |
 |---------|-----------|----------|
-| `SophonCore` | nothing | `LLMSchema` (one schema, two dialects), `LLMMessage` / `LLMPart`, `LLMRetryPolicy` + `LLMRetryLoop` + `LLMHTTP`, `LLMModelPreset` / `LLMModelInfo` / `LLMModelStore` / `LLMCatalogAudit`, `LLMProviderConfiguration` (key + availability helpers), the `LLMClient` protocol, `LLMClientError` with its provider-neutral `kind`, `LLMErrorCopy` (the error copy every provider shares), `LLMDecoding` (lenient LLM JSON decoding), `LLMJSONExtractor` (fence stripping, payload extraction, truncation repair), `SophonKeychain`, `SophonLog`, UIKit-gated `LLMImageEncoder` |
+| `SophonCore` | nothing | `LLMSchema` (one schema, two dialects), `LLMMessage` / `LLMPart`, `LLMRetryPolicy` + `LLMRetryLoop` + `LLMHTTP`, `LLMModelPreset` / `LLMModelInfo` / `LLMModelStore` / `LLMModelFeed` / `LLMCatalogAudit`, `LLMProviderConfiguration` (key + availability helpers), the `LLMClient` protocol, `LLMClientError` with its provider-neutral `kind`, `LLMErrorCopy` (the error copy every provider shares), `LLMDecoding` (lenient LLM JSON decoding), `LLMJSONExtractor` (fence stripping, payload extraction, truncation repair), `SophonKeychain`, `SophonLog`, UIKit-gated `LLMImageEncoder` |
 | `SophonGemini` | `SophonCore` | `GeminiAPIClient`, `GeminiClientConfiguration`, `GeminiModel` catalog, `GeminiError`, Gemini request/response DTOs |
-| `SophonOpenAI` | `SophonCore` | `OpenAICompatibleClient` (Responses API and Chat Completions), `OpenAIEndpoint`, `OpenAIError`, catalogs + endpoint presets for OpenAI, Groq, Mistral, OpenRouter, DeepSeek, Qwen, GLM, Kimi, Doubao |
+| `SophonOpenAI` | `SophonCore`, `SophonGemini` | `OpenAICompatibleClient` (Responses API and Chat Completions), `OpenAIEndpoint`, `OpenAIError`, `LLMSupportedProvider` for app imports, catalogs + endpoint presets for OpenAI, Groq, Mistral, OpenRouter, DeepSeek, Qwen, GLM, Kimi, Doubao |
 | `SophonAnthropic` | `SophonCore` | `AnthropicAPIClient`, `AnthropicClientConfiguration`, `AnthropicModel` catalog, `AnthropicError`, Messages API DTOs |
 
 Platforms: iOS 18+, Mac Catalyst 18+, macOS 15+ (Foundation surface only; image encoding is `#if canImport(UIKit)`). On macOS outside Mac Catalyst the API key lives in the login keychain. `SophonCore` ships a privacy manifest for its `UserDefaults` use.
@@ -32,6 +32,10 @@ dependencies: [
 ```
 
 Sophon is listed on the [Swift Package Index](https://swiftpackageindex.com/Luminoid/Sophon), which hosts the DocC API reference for [SophonCore](https://swiftpackageindex.com/Luminoid/Sophon/documentation/sophoncore), [SophonGemini](https://swiftpackageindex.com/Luminoid/Sophon/documentation/sophongemini), [SophonOpenAI](https://swiftpackageindex.com/Luminoid/Sophon/documentation/sophonopenai), and [SophonAnthropic](https://swiftpackageindex.com/Luminoid/Sophon/documentation/sophonanthropic).
+
+## Upgrading from 0.2
+
+Review the [0.3.0 migration notes](CHANGELOG.md#changed) before updating. Revisit exhaustive switches over `GeminiModel` (Carbon, Hydrogen and Neon), `GeminiError`, `SophonKeychain.KeychainError` and `SophonLogLevel`. Use `SophonLog.handler` in place of the per-client handler. Read `GeminiContent.role` as an `LLMRole?` and `GeminiGenerationConfig.temperature` as a `Double?`.
 
 ## Usage
 
@@ -102,6 +106,17 @@ let reply = try await claude.generateText(
 )
 ```
 
+For chat, append the returned assistant message to the same conversation. This preserves the extra context [Kimi K3 and K3.1](https://platform.kimi.ai/docs/guide/use-thinking-models) may return across turns.
+
+```swift
+var history = [LLMMessage(parts: [.text("How much light does a fern need?")], role: .user)]
+let turn = try await client.generateReply(label: "chat", contents: history)
+history.append(turn)
+let visibleText = turn.parts.compactMap(\.text).joined()
+```
+
+Keep the same client for that conversation. The Kimi continuation stays in memory and goes back only through that client on K3 requests. Displayed text and encoded `LLMMessage` values omit it. Keep separate histories for each provider, region and account. For Gemini, put images on user turns and keep system instructions text-only.
+
 Image-heavy flows use the closure-based `send` so retries can re-encode smaller images and swap models:
 
 ```swift
@@ -111,9 +126,13 @@ let result = try await client.send(MyResult.self, label: "identify") { variant i
 }
 ```
 
-Apps that let users pick a provider hold `any LLMClient`; it covers `generateStructured`, `generateText`, `listModels()`, and the current model ID, with the same defaulted arguments as the concrete clients. Whatever the provider, a thrown `LLMClientError` has a `kind` (`.invalidAPIKey`, `.rateLimited`, `.insufficientQuota`, `.modelRetired`, ...), so one `switch` decides what to tell the user. A rate-limit error's description names the wait the server asked for, and Gemini's daily free-tier cap is its own case (`dailyQuotaExceeded`, kind `.insufficientQuota`), never retried, since it lifts only at midnight Pacific time.
+Apps that let users pick a provider hold `any LLMClient`; it covers `generateStructured`, `generateText`, `generateReply`, `listModels()`, and the current model ID, with the same defaulted arguments as the concrete clients. Whatever the provider, a thrown `LLMClientError` has a `kind` (`.invalidAPIKey`, `.rateLimited`, `.insufficientQuota`, `.modelRetired`, ...), so one `switch` decides what to tell the user. A rate-limit error's description names the wait the server asked for, and Gemini's daily free-tier cap is its own case (`dailyQuotaExceeded`, kind `.insufficientQuota`), never retried, since it lifts only at midnight Pacific time.
 
-Requests to OpenAI's Responses API send `store: false`, so OpenAI keeps no copy of the response; set `storesResponses` on the configuration to opt back in.
+Sophon sends `store: false` to the Responses API by default. Set `storesResponses` to opt into later retrieval. [OpenAI’s retention rules](https://developers.openai.com/api/docs/guides/your-data/) also cover abuse monitoring, which is separate from response retrieval.
+
+Use a trusted HTTPS endpoint without embedded credentials, a query or a fragment. Generation and listing requests follow redirects only within the original scheme, host and port. The optional `HTTP-Referer` attribution is omitted for URLs with user information, a query or a fragment.
+
+For structured requests, GLM versions before 5.3 receive JSON instructions in the prompt without a `response_format` field. Qwen 3.5 and 3.6 text models receive `enable_thinking: false` on structured requests. Plain chat keeps the provider’s thinking default.
 
 ## Letting Sophon choose models
 
@@ -136,29 +155,109 @@ defaultModel: .recommendedDefault
 fallbackModel: .recommendedFallback
 ```
 
-A stored selection outside the app's roster walks the catalog's `successor` chain (the provider's documented replacements) and only then falls back, so pruning presets never strands a user's stored choice. The roster always wins: a default or fallback outside `availableModels` resolves to an offered preset (the app's default when offered, else the first free-tier preset still served), so the client never runs a model the app's own picker can't show. A roster built with `current(minimumGeneration:)` can leave out the recommended fallback; the store then stands in an offered model. `.custom(id)` always passes through (as the preset it names, when the roster offers one, so the catalog's facts apply), and `listModels()` returns what the provider serves right now for pickers that want the live roster (`listFreeModels()` on OpenRouter). `LLMCatalogAudit.violations(in:)` checks a catalog's invariants, its dates read against the day the catalog was verified (`verifiedOn`); every Sophon catalog passes it in tests. `staleness(in:asOf:)` compares a catalog with today and `upcomingChanges(in:asOf:)` lists the shutdowns it already knows are coming, for an app that wants to warn ahead of one. Every catalog also exposes `keyHintURL`, where the user gets a key.
+A stored selection outside the app's roster walks the catalog's `successor` chain (the provider's documented replacements) and only then falls back, so pruning presets never strands a user's stored choice. The roster always wins: a default or fallback outside `availableModels` resolves to an offered preset (the app's default when offered, else the first free-tier preset still served), so the client never runs a model the app's own picker can't show. A roster built with `current(minimumGeneration:)` can leave out the recommended fallback; the store then stands in an offered model. A valid `.custom(id)` passes through (as the preset it names, when the roster offers one, so the catalog's facts apply), and `listModels()` returns what the provider serves right now for pickers that want the live roster (`listFreeModels()` on OpenRouter). `LLMCatalogAudit.violations(in:)` checks a catalog's invariants, its dates read against the day the catalog was verified (`verifiedOn`); every Sophon catalog passes it in tests. `staleness(in:asOf:)` compares a catalog with today and `upcomingChanges(in:asOf:)` lists the shutdowns it already knows are coming, for an app that wants to warn ahead of one. Every catalog also exposes `keyHintURL`, where the user gets a key.
 
-Recommended defaults today: Gemini 3.8 Flash (fallback 3.5 Flash-Lite), GPT-6 Luna (GPT-5.6 Luna), Claude Sonnet 5.5 (Haiku 5.5), Groq gpt-oss-120b, Mistral Small 4, OpenRouter Nemotron 3.5 Lightning (free), DeepSeek V4.1 Flash, Qwen 3.7 Flash (Qwen 3.8 Flash), GLM-4.7 Flash, Kimi K2.6, Doubao Seed 2.1 Lite. Where a provider has a permanent free tier, the recommended default is on it; OpenRouter's fallback is the paid `openrouter/auto` router on purpose, because its free roster rotates and the safety net must not.
+Use `LLMModelID.isSafeForSelection(_:)` before saving a custom ID. The model store ignores invalid selections, including malformed paths and common credential prefixes. Keep secrets in Keychain. The ID check cannot recognize every kind of credential.
+
+Sophon recommends Gemini 3.8 Flash, GPT-6 Luna, Claude Sonnet 5.5, Groq GPT-OSS 120B, Mistral Small 4, OpenRouter Nemotron 3.5 Super VL, DeepSeek V4.1 Flash, Qwen 4 35B A3B, GLM-4.7 Flash, Kimi K3.1 Pro, and Doubao Seed 2.1 Lite. Providers with a permanent free tier start on a free model. OpenRouter’s fallback is the paid `openrouter/auto` router because its free roster rotates.
+
+## Importing supported models
+
+Use `LLMSupportedProvider.allCases` in an app’s provider picker. Apps can import Gemini, OpenAI, Groq, DeepSeek, Doubao and both the China and international regions of GLM and Kimi. Each endpoint has a separate feed key. Use that key to keep credentials and saved choices separate across regions.
+
+```swift
+import SophonGemini
+import SophonOpenAI
+
+let providers = LLMSupportedProvider.allCases
+let provider = LLMSupportedProvider.glmChina
+let endpoint = provider.endpoint
+let choices = provider.models(for: GLMModel.self)  // [GLMModel]
+let details = provider.models()                    // [LLMModelInfo]
+let gemini = LLMSupportedProvider.gemini.models(for: GeminiModel.self)
+```
+
+Each provider offers its current presets. A mismatched catalog type returns an empty list. Check eligibility with `GeminiModel.isSupported` or the equivalent on another catalog. Use `GeminiAPIClient` for Gemini, whose `endpoint` is nil. The other cases supply an `OpenAIEndpoint`. Access and pricing depend on the account.
+
+The Example labels eligible endpoints **Supported**. It keeps the other clients, live API listings and manual ID entry available for testing. Direct integrations such as an existing `GeminiModel.current` picker continue to work independently. To enforce the import policy throughout a picker, build it from `LLMSupportedProvider` and validate saved selections against its choices.
+
+## Manual catalog updates
+
+Apps can add compatible models on supported endpoints without another app release. **Check GitHub for new models** in the Example downloads [Catalog/models.json](Catalog/models.json) only on a tap. Use one `LLMModelFeed` per cache file and supply a trusted, direct HTTPS URL without credentials, a query, a fragment or redirects.
+
+```swift
+let feed = LLMModelFeed(
+    url: catalogURL,
+    cacheFile: URL.cachesDirectory.appending(path: "model-feed.json")
+)
+
+// On launch, restore local choices without a request.
+let previous = await feed.cached()
+let cachedChoices = provider.models(for: GLMModel.self, from: previous)
+
+// In the refresh action, keep the previous choices if the download fails.
+let snapshot = try await feed.refresh()
+let refreshedChoices = provider.models(for: GLMModel.self, from: snapshot)
+```
+
+For a picker with a narrower roster, append only `snapshot.additions(for: GLMModel.self, provider: provider.rawValue)` after checking each new model’s pricing and capabilities. New IDs use `.custom` and omit temperature. The feed cannot change selections, install code, or set endpoints or defaults.
+
+To add a compatible model, edit the list for its region and increment `revision`. A minimal file looks like this.
+
+```json
+{
+  "schemaVersion": 1,
+  "revision": 1,
+  "providers": {
+    "deepSeek": ["deepseek-flash"],
+    "glm.china": ["glm-5.3-flash"],
+    "kimi.international": ["kimi-k3.1-pro"]
+  }
+}
+```
+
+The same import rules apply to downloads and older caches. Use these exact keys and model ID prefixes.
+
+| Feed key | Accepted prefix |
+| --- | --- |
+| `gemini` | `gemini-` without Google's `models/` path |
+| `openAI` | `gpt-` except `gpt-oss-` |
+| `groq` | `openai/gpt-oss-` |
+| `deepSeek` | `deepseek-` |
+| `glm.china`, `glm.international` | `glm-` |
+| `kimi.china`, `kimi.international` | `kimi-` |
+| `doubao` | `doubao-` |
+
+- Use a nonempty suffix without slashes or colons. Imports skip every compiled ID, including hidden or retired presets.
+- The feed accepts up to 256 KiB and 256 unique IDs per provider. IDs are at most 256 ASCII characters using letters, digits and `-./:_~`. Each path component must have a name other than `.` or `..`.
+- A failed download, invalid file, older revision or conflicting reuse of a revision leaves the last good cache intact. The feed trusts the HTTPS host and its maintainers. It sends no provider keys or prompts.
+- Changes to supported providers, endpoints, request formats, preset metadata, defaults and retirement rules still ship in the app.
 
 ## Free access
 
-Users bring their own API key, so the out-of-box experience matters. As of 2026-10-10 (each catalog's `freeAccess` carries the same facts):
+The catalogs describe access for users who bring their own API keys. These terms were checked on 2026-12-17.
 
 | Provider | Free access | Notes |
 |----------|-------------|-------|
-| Gemini ([pricing](https://ai.google.dev/gemini-api/docs/pricing)) | Permanent free tier | 3.x Flash and Flash-Lite models on an AI Studio key with no billing account; 3.1 Pro is paid-only, and the 2.5 models answer only projects that used them before 2026-09-18 |
-| Groq ([limits](https://console.groq.com/docs/rate-limits)) | Permanent free plan | Every production model, for example gpt-oss-120b at 30 RPM, 1K RPD, 200K TPD; a payment method only to upgrade to the Developer tier |
-| Mistral | Permanent free plan | Free mode (the default for new accounts): included monthly usage of every model within the limits on the console's Limits page; data may be used for training unless you opt out |
-| OpenRouter ([limits](https://openrouter.ai/docs/api-reference/limits)) | Permanent free models | IDs ending in `:free`: 20 RPM, 50 RPD (1,000 RPD after a one-time $10 credit); the roster rotates |
-| GLM ([pricing](https://docs.z.ai/guides/overview/pricing)) | Permanent free models | glm-4.7-flash and glm-4.6v-flash at a low, undocumented concurrency (glm-4.5-flash only on Z.ai) |
-| Qwen ([quota](https://help.aliyun.com/zh/model-studio/new-free-quota)) | New-user quota | 1M tokens per model for 90 days, on the China site (Beijing) and the international site (Singapore) |
-| Doubao | New-user quota | 500K tokens per model for new Volcengine Ark accounts; the data-sharing reward plan stopped its daily packs for Seed 2.1 Pro and Turbo on 2026-10-08 |
-| DeepSeek ([pricing](https://api-docs.deepseek.com/quick_start/pricing)) | Trial credit | No documented signup credit; a granted balance, when an account has one, is spent first, and off-peak hours bill at half price |
-| Kimi | Trial credit | ¥15 voucher on the China platform after real-name verification (mainland phone sign-ups), valid three months, not usable on kimi-k3; the international platform has no signup credit (a $1 minimum top-up, then a one-time $5 voucher once top-ups reach $5) |
-| OpenAI ([pricing](https://developers.openai.com/api/docs/pricing)) | Trial credit | A rate-limited free trial tier for new accounts (no published amount); complimentary daily tokens for organizations that opt into data sharing, on GPT-5 and older models |
-| Claude | Trial credit | A small free credit for new Console accounts (may require phone verification); usage is prepaid afterwards |
+| [Gemini](https://aistudio.google.com/docs/pricing) | Permanent free tier | Gemini 4 Hydrogen and current 3.x Flash and Flash-Lite models have free quotas. Carbon, Neon and 3.1 Pro require billing. |
+| [Groq](https://console.groq.com/docs/rate-limits) | Permanent free plan | GPT-OSS models have limits of 10 requests per minute, 100 per day and 200K tokens per day. |
+| [OpenRouter](https://openrouter.ai/docs/api/reference/limits) | Permanent free models | The rotating `:free` roster allows 20 requests per minute and 50 per day, rising to 1,000 per day after $10 in lifetime credit purchases. |
+| [GLM](https://docs.z.ai/guides/overview/pricing) | Permanent free models | Both sites offer glm-4.7-flash and glm-4.6v-flash. |
+| [Qwen](https://www.alibabacloud.com/help/en/model-studio/model-pricing) | New-user quota | Eligible models receive 1M tokens for 90 days in Beijing and Singapore. |
+| [Doubao](https://docs.volcengine.com/docs/ark/model-pricing?lang=zh) | New-user quota | New accounts get 500K tokens per eligible text model. |
+| [Mistral](https://docs.mistral.ai/admin/billing-usage/usage-limits) | Paid | API usage requires prepaid credits or a qualifying plan. |
+| [DeepSeek](https://api-docs.deepseek.com/quick_start/pricing) | Paid | The catalog quotes peak rates. Off-peak hours cost half as much. |
+| [Kimi](https://platform.kimi.com/docs/guide/account-and-payments) | Paid | Both sites require a top-up. |
+| [OpenAI](https://help.openai.com/en/articles/8264644-setting-up-and-managing-prepaid-api-billing) | Paid | New accounts use prepaid billing unless they have an eligible grant. |
+| [Claude](https://platform.claude.com/docs/en/about-claude/pricing) | Paid | New accounts receive no automatic trial credit. |
 
 Not in the catalogs but reachable through `OpenAIEndpoint(...)` plus `.custom(id)`: SiliconFlow, Tencent Hunyuan, Baidu Qianfan, MiniMax, Xiaomi MiMo, NVIDIA NIM, and local servers.
+
+## Provider setup errors
+
+- **Mistral** returns HTTP 402 with code 2314 or 2306 when the account lacks API access. Enable pay-as-you-go with a positive balance or choose a plan with API usage. Sophon reports `OpenAIError.apiAccessRequired` and skips retries. See [Mistral’s error glossary](https://docs.mistral.ai/resources/error-glossary).
+- **Qwen** returns `401 invalid_api_key` when the key is invalid or doesn't match the endpoint. The Example uses standard Model Studio keys from Beijing for China and Singapore for international. Coding Plan and Token Plan have separate endpoints. See [Alibaba's authentication guide](https://help.aliyun.com/zh/model-studio/error-code).
+- **Doubao** can return HTTP 404 for access restrictions. Sophon keeps the selected model and returns a non-retryable `invalidRequest` with a recovery hint. Check the model ID and activation in the Ark console. If the account requires an inference endpoint, choose **Custom…** in the model menu and enter the authorized `ep-…` ID. See [Ark error codes](https://console.volcengine.com/ark/region%3Acn-beijing/docs/error-codes).
 
 ## Retry policies
 
@@ -202,7 +301,7 @@ Sophon writes to the unified log through `os.Logger`, under the subsystem `dev.l
 
 | Level | Written as | What Sophon logs there |
 |---|---|---|
-| `debug` | `.debug` | Raw model output on a decode failure and a refusal's text, both in the private part |
+| `debug` | `.debug` | Per-attempt model, endpoint, HTTP timing, sizes and private failure excerpts |
 | `info` | `.info` | Retries about to happen, cancelled requests, model listings |
 | `notice` | `.default` | One line per successful call; the swap to the fallback model; a server wait the policy will not take; a stored model that resolves to another one |
 | `warning` | `.error` | Rate limits, truncated or refused responses, brace-repaired JSON, dropped images |
@@ -218,20 +317,25 @@ Two settings, both safe to change from any thread:
 import SophonCore
 
 // Once at launch, before the first Sophon call.
-SophonLog.minimumLevel = .debug
+SophonLog.minimumLevel = .info
 SophonLog.handler = { entry in
     MyLogStore.append(
         level: entry.level.rawValue,
         category: "Sophon/\(entry.category)",
-        message: entry.message,
-        privateDetail: entry.privateDetail
+        message: entry.message
     )
 }
 ```
 
 A success line names the provider, label, model, elapsed time, HTTP status, the attempt count when it retried, the provider's request ID (Claude's `request-id` header, `x-request-id` on OpenAI and most compatible endpoints, Gemini's `responseId`), and the token counts the response reported. A failure summary adds the error kind (with the `invalidResponse` reason), the request size, and the wait the server asked for; truncation warnings name the output-token limit and the usage.
 
-Message text is public: static text, provider and model IDs, labels, HTTP statuses, error kinds and codes, counts, durations, sizes, and request IDs. Anything that could carry user content goes to the private part, which the unified log redacts in field logs: a provider's error message (it can quote the request), an error body Sophon does not recognize, model output, and an error's full description. An attached error contributes its type and case, or its domain and code, to the public text, never `localizedDescription`. No line carries an API key, public or private: a rejected key is logged by the provider's error type and code only, because providers echo part of the key in the message.
+The clients log preset IDs and label other models `custom`. The standalone `LLMRetryLoop.run` helper has no catalog and labels every model `custom` in public messages. A transient retry line records the failed attempt’s duration separately from the planned wait. A successful retry reports both total time and the duration of the final attempt.
+
+Set `SophonLog.minimumLevel = .debug` to trace individual attempts. The public lines show the method, timeout, byte counts, status and transport duration. The debug entry’s `privateDetail` can include the selected model ID and endpoint origin (scheme, host and port). Paths and query strings are omitted.
+
+Debug mode can also include up to 512 UTF-8 bytes of a provider error, refusal, unfinished reply, failed structured output or unexpected plain-text or HTML response. Sophon skips authentication failures and unrecognized JSON envelopes. It filters likely credentials and checks for echoed request data during decoding. A large or unreadable request body suppresses textual excerpts. Sophon does not dump request bodies, headers, images, hidden reasoning or successful replies.
+
+**Treat debug logs as sensitive.** A provider can repeat or paraphrase private information in an error or refusal. Filters cannot detect every such case. Unified logging marks these details private, but `SophonLog.handler` receives them directly. Leave `privateDetail` out of exports and remove request IDs before sharing logs publicly. Use static labels, provider names and defaults keys. Thrown errors and their `detail` fields can also contain private data.
 
 Watch it live with `log stream --level debug --predicate 'subsystem == "dev.luminoid.sophon"'`.
 
@@ -241,7 +345,13 @@ Watch it live with `log stream --level debug --predicate 'subsystem == "dev.lumi
 
 ## Example App
 
-The `Example/` directory contains a small iOS catalog app exercising the package end to end: a provider list (all fourteen endpoints, grouped by how each can be used for free; the China and international sites of Qwen, GLM, and Kimi are rows of their own, each with its own key, switch, and model) with per-provider API key and model settings (the stored key shows its last four characters, can be revealed in full until the app leaves the foreground, and copies to a device-local clipboard that clears after a minute), catalog metadata, and live model listing (OpenRouter lists its free roster, and any listed ID can be picked as a custom model), a provider-and-model picker on the generation pages, schema-constrained structured output, multi-turn chat with a system message and a menu of test messages that each carry a catch (a letter count, a negative constraint, an instruction hidden in the data, a two-turn recall), a picture and a question sent through `encodeImages`, and the offline JSON extractor (no API key needed). Key actions are logged under `dev.luminoid.sophon.example`, next to Sophon's own lines under `dev.luminoid.sophon`, with Sophon's threshold lowered to `.debug`. The Xcode project is committed, so open it directly:
+The `Example/` directory contains a small iOS catalog app exercising the package end to end: a provider list (all fourteen endpoints, grouped by how each can be used for free; the China and international sites of Qwen, GLM, and Kimi are rows of their own, each with its own key, switch, and model) with per-provider API key and model settings (the stored key shows its last four characters, can be revealed in full until the app leaves the foreground, and copies to a device-local clipboard that clears after a minute), catalog metadata, and live model listing (OpenRouter lists its free roster, and valid IDs can be picked as custom models), a provider-and-model picker on the generation pages, schema-constrained structured output, multi-turn chat with a system message and a menu of test messages that each carry a catch (a letter count, a negative constraint, an instruction hidden in the data, a two-turn recall), a picture and a question sent through `encodeImages`, and the offline JSON extractor (no API key needed).
+
+Chat keeps the conversation across model changes. Switching provider or region, replacing the key or deleting it cancels a pending turn and starts a fresh history. Earlier messages stay visible in the transcript. Changing the key also clears that provider’s live API listing.
+
+Example chat allows one transient retry within a 60-second deadline for the whole turn, including backoff. A retired model can still trigger a fallback within that deadline. Other pages and package defaults keep their configured behavior.
+
+Key actions are logged under `dev.luminoid.sophon.example`, next to Sophon's own lines under `dev.luminoid.sophon`, with `.debug` enabled in the Example’s Debug builds and `.info` in Release. The Xcode project is committed, so open it directly:
 
 ```bash
 open Example/SophonExample.xcodeproj

@@ -36,6 +36,9 @@ struct GeminiModelTests {
         #expect(GeminiModel.gemini36Flash.modelID == "gemini-3.6-flash")
         #expect(GeminiModel.gemini37Flash.modelID == "gemini-3.7-flash")
         #expect(GeminiModel.gemini38Flash.modelID == "gemini-3.8-flash")
+        #expect(GeminiModel.gemini4Carbon.modelID == "gemini-4-carbon")
+        #expect(GeminiModel.gemini4Hydrogen.modelID == "gemini-4-hydrogen")
+        #expect(GeminiModel.gemini4Neon.modelID == "gemini-4-neon")
     }
 
     @Test
@@ -92,8 +95,8 @@ struct GeminiModelTests {
     @Test
     func `Deprecated presets map to documented successors`() {
         #expect(GeminiModel.gemini25FlashLite.successor == .gemini31FlashLite)
-        #expect(GeminiModel.gemini25Flash.successor == .gemini36Flash)
-        #expect(GeminiModel.gemini25Pro.successor == .gemini38Flash, "Google names no replacement; the newest free Flash, not the paid 3.1 Pro")
+        #expect(GeminiModel.gemini25Flash.successor == .gemini35FlashLite)
+        #expect(GeminiModel.gemini25Pro.successor == .gemini38Flash)
         #expect(GeminiModel.gemini3Flash.successor == .gemini36Flash)
         #expect(GeminiModel.gemini31FlashLite.successor == .gemini35FlashLite)
         #expect(GeminiModel.gemini35Flash.successor == .gemini36Flash, "where Google routes it since 2026-10-08")
@@ -106,14 +109,13 @@ struct GeminiModelTests {
 
     // MARK: - Store Resolution
 
-    /// A pruned catalog mirroring the consumer apps: the current 3.x presets,
-    /// as `GeminiModel.current(minimumGeneration: 3)` gives them.
+    /// A pruned catalog mirroring a consumer app with a 3.0 generation floor.
     private func makePrunedStore(defaults: UserDefaults) -> GeminiModelStore {
         GeminiModelStore(configuration: GeminiTestSupport.makeConfiguration(
             defaults: defaults,
             defaultModel: .gemini36Flash,
             fallbackModel: .gemini35FlashLite,
-            availableModels: [.gemini31Pro, .gemini35FlashLite, .gemini36Flash, .gemini38Flash]
+            availableModels: GeminiModel.current(minimumGeneration: 3)
         ))
     }
 
@@ -145,7 +147,7 @@ struct GeminiModelTests {
     func `Store walks legacy keys to successors under a pruned catalog`() {
         let cases: [(stored: String, expected: GeminiModel)] = [
             ("gemini25FlashLite", .gemini35FlashLite),
-            ("gemini25Flash", .gemini36Flash),
+            ("gemini25Flash", .gemini35FlashLite),
             ("gemini25Pro", .gemini38Flash),
             ("gemini3Flash", .gemini36Flash),
             ("gemini31FlashLite", .gemini35FlashLite),

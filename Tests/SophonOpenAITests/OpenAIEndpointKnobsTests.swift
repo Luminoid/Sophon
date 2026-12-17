@@ -92,6 +92,27 @@ struct OpenAIEndpointKnobsTests {
         #expect(input.count == 1)
     }
 
+    @Test(arguments: ["https://name:pass@example.test/v1", "https://example.test/v1?key=secret", "https://example.test/#private"])
+    func `Sensitive endpoints are rejected and unsafe attribution URLs are omitted`(value: String) throws {
+        let url = try #require(URL(string: value))
+        let endpoint = OpenAIEndpoint(displayName: "Gateway", keyPrefix: "gateway", baseURL: url)
+        let client = OpenAIAPIClient(configuration: OpenAIClientConfiguration(
+            keychainAccount: "com.sophon.tests.gateway", endpoint: endpoint, defaults: LLMTestSupport.makeDefaults()
+        ))
+        do {
+            _ = try client.buildRequest(promptText: "P", apiKey: "k")
+            Issue.record("Expected invalidEndpoint")
+        } catch let OpenAIError.invalidEndpoint(description) {
+            #expect(!description.contains("pass") && !description.contains("secret") && !description.contains("private"))
+        }
+
+        let attributed = OpenAIAPIClient(configuration: OpenAIClientConfiguration(
+            keychainAccount: "com.sophon.tests.gateway", endpoint: Self.gateway, defaults: LLMTestSupport.makeDefaults(), appURL: url
+        ))
+        let request = try attributed.buildRequest(promptText: "P", apiKey: "k")
+        #expect(request.value(forHTTPHeaderField: "HTTP-Referer") == nil)
+    }
+
     @Test(arguments: ["/openai/v1", "ftp://gateway.example.com/v1", "gateway.example.com/v1"])
     func `A base URL that is no endpoint fails the request as invalidEndpoint`(baseURL: String) throws {
         let endpoint = try OpenAIEndpoint(displayName: "Broken", keyPrefix: "broken", baseURL: #require(URL(string: baseURL)))

@@ -38,12 +38,14 @@ public struct AnthropicClientConfiguration: Sendable, LLMProviderConfiguration {
     public var availableModels: [AnthropicModel]
     /// Base URL of the API version; `messages` and `models` are appended.
     /// Normalized to exactly one trailing slash, so both `.../v1` and
-    /// `.../v1/` work.
+    /// `.../v1/` work. An http(s) URL must have a host and omit credentials,
+    /// query and fragment. Invalid bases fail with `AnthropicError.invalidEndpoint`.
     public var apiBaseURL: String {
         didSet { apiBaseURL = LLMHTTP.normalizedBaseURL(apiBaseURL) }
     }
 
-    /// The `anthropic-version` header.
+    /// The `anthropic-version` header, a date in YYYY-MM-DD format. Starting
+    /// with version 2026-10-21, the API rejects temperature on every model.
     public var apiVersion: String
     /// Required by the Messages API: the output-token ceiling per request.
     public var maxOutputTokens: Int

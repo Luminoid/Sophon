@@ -57,6 +57,19 @@ struct GeminiModelListingTests {
     }
 
     @Test
+    func `A gateway echoing a listing credential cannot expose it in debug detail`() async {
+        let recorder = LLMLogRecorder()
+        let body = #"{"error":{"code":500,"message":"Invalid value orchard-897-natural","status":"INTERNAL"}}"#
+        LLMMockURLProtocol.setStubs([.init(statusCode: 500, json: body)], for: Self.host)
+
+        await #expect(throws: GeminiError.self) {
+            _ = try await recorder.record { try await makeClient().listModels(apiKey: "orchard-897-natural") }
+        }
+        #expect(recorder.contains("HTTP 500"))
+        #expect(!recorder.containsAnywhere("orchard-897-natural"))
+    }
+
+    @Test
     func `Listing stops after ten pages`() async throws {
         // The one stub repeats, so every page names a next one.
         let page = #"{"models":[{"name":"models/gemini-x","supportedGenerationMethods":["generateContent"]}],"nextPageToken":"more"}"#
@@ -109,19 +122,24 @@ struct GeminiModelListingTests {
         }
         #expect(defaults.string(forKey: "ai.geminiModel") == "gemini37Flash")
         #expect(recorder.messages(at: .error) == ["Gemini API server error (HTTP 404, NOT_FOUND)"], "the listing logs where it classifies, like generation")
-        #expect(recorder.entries(at: .error).first?.privateDetail == "Not found", "the API's message is private")
+        #expect(!recorder.contains("Not found"))
+        #expect(recorder.entries(at: .error).allSatisfy { $0.privateDetail == nil })
+        #expect(recorder.entries(at: .debug).compactMap(\.privateDetail) == ["https://\(Self.host)", "Not found"])
     }
 
     @Test
     func `A base URL that is no endpoint fails before any request`() async {
         LLMMockURLProtocol.reset(host: Self.host)
-        for baseURL in ["", "not a url", "/v1beta/models", "ftp://\(Self.host)/models"] {
+        for baseURL in [
+            "", "not a url", "/v1beta/models", "ftp://\(Self.host)/models", "https://user:SECRET@\(Self.host)/models",
+            "https://\(Self.host)/models?key=SECRET", "https://\(Self.host)/models#SECRET",
+        ] {
             let client = GeminiAPIClient(configuration: GeminiTestSupport.makeConfiguration(apiBaseURL: baseURL), session: LLMMockURLProtocol.makeSession())
             do {
                 _ = try await client.listModels(apiKey: "test-key")
                 Issue.record("Expected invalidEndpoint for '\(baseURL)'")
-            } catch GeminiError.invalidEndpoint {
-                // expected
+            } catch let GeminiError.invalidEndpoint(description) {
+                #expect(!description.contains("SECRET"))
             } catch {
                 Issue.record("Expected invalidEndpoint for '\(baseURL)', got \(error)")
             }

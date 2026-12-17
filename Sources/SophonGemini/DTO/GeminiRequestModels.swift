@@ -6,7 +6,7 @@
 //  the provider-neutral `LLMMessage` / `LLMPart` (aliased `GeminiContent` /
 //  `GeminiPart` in `GeminiCompatibility.swift`); parts already encode in
 //  Gemini's `{"text"}` / `{"inlineData"}` shape, and this file maps roles onto
-//  `user` / `model` and lifts system messages into `system_instruction`.
+//  `user` / `model` and lifts system text into `system_instruction`.
 //
 
 import Foundation
@@ -22,14 +22,20 @@ public struct GeminiRequest: Encodable, Sendable {
         self.generationConfig = generationConfig
     }
 
-    /// System-role messages are lifted into `system_instruction`; the rest
-    /// become `contents` with Gemini's `user` / `model` role names. Messages
-    /// with no parts are skipped: the API rejects an empty `parts` array.
+    /// Gemini accepts only text in `system_instruction`. Keep media in
+    /// conversation turns and omit the instruction if no text remains.
     public func encode(to encoder: any Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
-        let systemParts = contents.filter { $0.role == .system }.flatMap(\.parts)
-        let turns = contents.filter { $0.role != .system && !$0.parts.isEmpty }
-        try container.encode(turns.map { GeminiContentPayload(message: $0) }, forKey: .contents)
+        var systemParts: [GeminiPart] = []
+        var turns: [GeminiContentPayload] = []
+        for message in contents where !message.parts.isEmpty {
+            if message.role == .system {
+                systemParts.append(contentsOf: message.parts.filter { $0.text != nil })
+            } else {
+                turns.append(GeminiContentPayload(message: message))
+            }
+        }
+        try container.encode(turns, forKey: .contents)
         if !systemParts.isEmpty {
             try container.encode(GeminiContentPayload(message: LLMMessage(parts: systemParts)), forKey: .systemInstruction)
         }

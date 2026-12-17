@@ -104,6 +104,50 @@ struct LLMRetryLoopTests {
         return (result, variants)
     }
 
+    @Test(arguments: [false, true])
+    func `The public retry loop keeps both model IDs in private debug details only`(fallbackFails: Bool) async throws {
+        let recorder = LLMLogRecorder()
+        let response = try Self.makeResponse()
+        let url = try #require(response.url)
+        let primary = "tunedModels/private-garden"
+        let fallback = "vendor/private-orchard"
+        var requested: [String] = []
+
+        do {
+            let result = try await recorder.record {
+                try await LLMRetryLoop.run(
+                    providerName: "Fake",
+                    label: "test",
+                    policy: Self.fastPolicy,
+                    initialModelID: primary,
+                    fallbackModelID: fallback,
+                    buildRequest: { variant in
+                        requested.append(variant.modelID)
+                        return URLRequest(url: url)
+                    },
+                    perform: { _ in (Data(), response) },
+                    decode: { _, _ in
+                        if requested.count == 1 { throw FakeError.retired }
+                        if fallbackFails { throw FakeError.permanent }
+                        return "ok"
+                    }
+                )
+            }
+            #expect(!fallbackFails && result == "ok")
+            #expect(recorder.contains("custom succeeded"))
+        } catch FakeError.permanent {
+            #expect(fallbackFails)
+            #expect(recorder.contains("custom failed"))
+        }
+
+        #expect(requested == [primary, fallback])
+        #expect(recorder.contains("custom is retired; retrying with fallback model custom"))
+        #expect(!recorder.contains(primary))
+        #expect(!recorder.contains(fallback))
+        #expect(recorder.entries(at: .debug).compactMap(\.privateDetail) == requested)
+        #expect(recorder.entries.filter { $0.level != .debug }.allSatisfy { $0.privateDetail == nil })
+    }
+
     @Test
     func `A success logs one notice naming the model, the status, the attempts, the request ID, and the tokens`() async throws {
         let recorder = LLMLogRecorder()
@@ -114,19 +158,22 @@ struct LLMRetryLoopTests {
         #expect(successLines.first?.level == .notice)
         #expect(successLines.first?.category == "Core")
         #expect(successLines.first?.message.contains("Fake test: primary succeeded in") == true)
-        #expect(successLines.first?.message.hasSuffix("(HTTP 200) after 2 attempts; request req_123; tokens 1200 in, 340 out") == true)
+        #expect(recorder.messages(at: .info).first?.contains("attempt 1 took ") == true)
+        #expect(successLines.first?.message.contains("(HTTP 200) after 2 attempts; final attempt took ") == true)
+        #expect(successLines.first?.message.hasSuffix("s; request req_123; tokens 1200 in, 340 out") == true)
     }
 
     @Test
     func `A first-attempt success logs no attempt count, and the request ID comes from the response header by default`() async throws {
         let recorder = LLMLogRecorder()
         _ = try await Self.run(outcomes: [nil], recorder: recorder)
-        #expect(recorder.entries.count == 1)
-        #expect(recorder.entries.first?.message.hasSuffix("(HTTP 200)") == true)
+        #expect(recorder.entries(at: .notice).count == 1)
+        #expect(recorder.entries(at: .notice).first?.message.hasSuffix("(HTTP 200)") == true)
+        #expect(recorder.entries(at: .debug).first?.privateDetail == "primary")
 
         let withHeader = LLMLogRecorder()
         _ = try await Self.run(outcomes: [nil], headers: ["x-request-id": "req_abc"], recorder: withHeader)
-        #expect(withHeader.entries.first?.message.hasSuffix("(HTTP 200); request req_abc") == true)
+        #expect(withHeader.entries(at: .notice).first?.message.hasSuffix("(HTTP 200); request req_abc") == true)
     }
 
     @Test
@@ -436,6 +483,54 @@ struct LLMRetryLoopTests {
 
     // MARK: - Cancellation
 
+    @Test(arguments: [1, 2, 3])
+    func `Cancellation stops after the current step even when it returns successfully`(cancelAt: Int) async throws {
+        let recorder = LLMLogRecorder()
+        let steps = AttemptCounter()
+        let response = try Self.makeResponse()
+        let url = try #require(response.url)
+        let task = Task {
+            func step() {
+                steps.increment()
+                if steps.value == cancelAt { withUnsafeCurrentTask { $0?.cancel() } }
+            }
+            return try await recorder.record {
+                try await LLMRetryLoop.run(
+                    providerName: "Fake",
+                    label: "test",
+                    policy: Self.fastPolicy,
+                    initialModelID: "primary",
+                    fallbackModelID: "fallback",
+                    buildRequest: { _ in
+                        step()
+                        return URLRequest(url: url)
+                    },
+                    perform: { _ in
+                        step()
+                        return (Data(), response)
+                    },
+                    decode: { _, _ in
+                        step()
+                        return "ok"
+                    }
+                )
+            }
+        }
+
+        await #expect(throws: CancellationError.self) { _ = try await task.value }
+        #expect(steps.value == cancelAt)
+        #expect(recorder.entries.allSatisfy { $0.level == .debug })
+    }
+
+    @Test
+    func `A URL cancellation from a caller closure leaves as CancellationError`() async {
+        let recorder = LLMLogRecorder()
+        await #expect(throws: CancellationError.self) {
+            _ = try await Self.run(outcomes: [URLError(.cancelled)], recorder: recorder)
+        }
+        #expect(recorder.entries.allSatisfy { $0.level == .debug })
+    }
+
     @Test(.timeLimit(.minutes(1)))
     func `A task cancelled during an attempt stops there`() async throws {
         let attempts = AttemptCounter()
@@ -450,12 +545,13 @@ struct LLMRetryLoopTests {
                 fallbackModelID: "fallback",
                 buildRequest: { _ in
                     attempts.increment()
-                    // The caller cancels while the first attempt is in flight.
-                    withUnsafeCurrentTask { $0?.cancel() }
                     return URLRequest(url: response.url ?? URL(fileURLWithPath: "/"))
                 },
                 perform: { _ in (Data(), response) },
-                decode: { _, _ -> String in throw FakeError.transient }
+                decode: { _, _ -> String in
+                    withUnsafeCurrentTask { $0?.cancel() }
+                    throw FakeError.transient
+                }
             )
         }
         await #expect(throws: CancellationError.self) {

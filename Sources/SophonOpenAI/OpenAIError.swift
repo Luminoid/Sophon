@@ -20,7 +20,7 @@ public enum OpenAIError: LLMClientError {
     case invalidAPIKey(provider: String)
     /// The endpoint base URL and path could not form a request URL (carries the offending string).
     case invalidEndpoint(String)
-    /// The provider rejected the request (HTTP 400); carries the provider's message.
+    /// The provider rejected the request. Carries a reason or a localized model access hint.
     case invalidRequest(String)
     /// The caller had nothing to send (empty text input). Thrown by app services, not the client.
     case emptyInput
@@ -34,6 +34,8 @@ public enum OpenAIError: LLMClientError {
     case rateLimited(LLMErrorDetail = LLMErrorDetail())
     /// The account has no remaining credit or quota (HTTP 402, or 429 with a billing code). Not retryable.
     case insufficientQuota
+    /// The account needs an API plan or funded pay-as-you-go access.
+    case apiAccessRequired(provider: String)
     /// HTTP 413: the request body is too large. Retried with smaller images
     /// when the request builder can re-encode them; fails at once otherwise.
     case requestTooLarge
@@ -78,6 +80,8 @@ public enum OpenAIError: LLMClientError {
             LLMErrorCopy.rateLimited(retryAfter: detail.retryAfter)
         case .insufficientQuota:
             String(localized: "openai.error.insufficientQuota", bundle: .module)
+        case let .apiAccessRequired(provider):
+            String(format: String(localized: "openai.error.apiAccessRequired", bundle: .module), provider)
         case .requestTooLarge:
             LLMErrorCopy.requestTooLarge.text
         case let .serverError(code, _):
@@ -111,7 +115,7 @@ public enum OpenAIError: LLMClientError {
         case .pinnedModelRetired: .pinnedModelRetired
         case .contentBlocked: .contentBlocked
         case .responseTruncated: .responseTruncated
-        case .insufficientQuota: .insufficientQuota
+        case .insufficientQuota, .apiAccessRequired: .insufficientQuota
         }
     }
 
@@ -141,6 +145,17 @@ public enum OpenAIError: LLMClientError {
         switch self {
         case let .rateLimited(detail), let .serverError(_, detail): detail
         default: nil
+        }
+    }
+}
+
+extension OpenAIErrorPayload.ModelAccessIssue {
+    /// Account IDs can appear in Ark's messages, so return only a recovery hint.
+    var recoveryHint: String {
+        switch self {
+        case .activationRequired: String(localized: "openai.error.modelActivationRequired", bundle: .module)
+        case .endpointRequired: String(localized: "openai.error.modelEndpointRequired", bundle: .module)
+        case .checkAccess: String(localized: "openai.error.modelCheckAccess", bundle: .module)
         }
     }
 }

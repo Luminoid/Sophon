@@ -9,6 +9,7 @@
 
 import Foundation
 import SophonAnthropic
+import SophonCore
 import SophonGemini
 import SophonOpenAI
 
@@ -22,6 +23,24 @@ enum ExampleProviders {
     /// model changed, in this window or another one, and when the app comes
     /// back to the foreground. Screens that show provider state refresh on it.
     static let didChangeNotification = Notification.Name("ExampleProvidersDidChange")
+
+    /// A successful key change invalidates requests and results across windows.
+    /// Only the provider title (including region) travels with this notification.
+    static let keyDidChangeNotification = Notification.Name("ExampleProviderKeyDidChange")
+
+    // MARK: - Manual catalog updates
+
+    static let feed = URL(string: "https://raw.githubusercontent.com/Luminoid/Sophon/main/Catalog/models.json").map {
+        LLMModelFeed(url: $0, cacheFile: URL.cachesDirectory.appending(path: "sophon-models.json"))
+    }
+
+    private(set) static var catalog: LLMModelFeed.Snapshot?
+
+    static func apply(_ snapshot: LLMModelFeed.Snapshot) {
+        guard snapshot.revision > (catalog?.revision ?? 0) else { return }
+        catalog = snapshot
+        NotificationCenter.default.post(name: didChangeNotification, object: nil)
+    }
 
     // MARK: - Registry
 
@@ -41,24 +60,25 @@ enum ExampleProviders {
     /// one provider share that name, so their rows add the region.
     static let all: [ExampleProviderDescriptor] = [
         [
-            ExampleProviderDescriptor(client: GeminiAPIClient.shared),
-            ExampleProviderDescriptor(client: client(OpenAIModel.self, account: "openAI")),
-            ExampleProviderDescriptor(client: client(GroqModel.self, account: "groq")),
-            ExampleProviderDescriptor(client: client(MistralModel.self, account: "mistral")),
+            ExampleProviderDescriptor(catalogKey: "gemini", client: GeminiAPIClient.shared),
+            ExampleProviderDescriptor(catalogKey: "openAI", client: client(OpenAIModel.self, account: "openAI")),
+            ExampleProviderDescriptor(catalogKey: "groq", client: client(GroqModel.self, account: "groq")),
+            ExampleProviderDescriptor(catalogKey: "mistral", client: client(MistralModel.self, account: "mistral")),
             ExampleProviderDescriptor(
+                catalogKey: "openRouter",
                 client: openRouter,
                 listModels: { try await openRouter.listFreeModels() },
                 listModelsNote: "Only the models OpenRouter serves free right now (IDs ending in :free). "
                     + "The free roster rotates monthly, so this listing, not the catalog presets, is the durable way to see what is free today."
             ),
-            ExampleProviderDescriptor(client: client(DeepSeekModel.self, account: "deepSeek")),
+            ExampleProviderDescriptor(catalogKey: "deepSeek", client: client(DeepSeekModel.self, account: "deepSeek")),
         ],
         regionalProviders(QwenModel.self, account: "qwen"),
         regionalProviders(GLMModel.self, account: "glm"),
         regionalProviders(KimiModel.self, account: "kimi"),
         [
-            ExampleProviderDescriptor(client: client(DoubaoModel.self, account: "doubao")),
-            ExampleProviderDescriptor(client: AnthropicAPIClient.shared),
+            ExampleProviderDescriptor(catalogKey: "doubao", client: client(DoubaoModel.self, account: "doubao")),
+            ExampleProviderDescriptor(catalogKey: "anthropic", client: AnthropicAPIClient.shared),
         ],
     ].flatMap(\.self)
 
@@ -75,7 +95,7 @@ enum ExampleProviders {
         }
         set {
             UserDefaults.standard.set(newValue.title, forKey: selectionKey)
-            ExampleLog.info("Demos: using \(newValue.title) (\(newValue.client.currentModelID))")
+            ExampleLog.info("Demos: using \(newValue.title) (\(newValue.logModelID))")
             NotificationCenter.default.post(name: didChangeNotification, object: nil)
         }
     }
@@ -109,6 +129,7 @@ enum ExampleProviders {
     static func providerDidChange(_ provider: ExampleProviderDescriptor, keyChanged: Bool = false) {
         if keyChanged {
             cachedKeys[provider.title] = nil
+            NotificationCenter.default.post(name: keyDidChangeNotification, object: provider.title)
         }
         NotificationCenter.default.post(name: didChangeNotification, object: nil)
     }
@@ -153,7 +174,17 @@ enum ExampleProviders {
                 customModelDefaultsKey: ownKeys.map { "\($0).customModel" }
             )
             let client = OpenAICompatibleClient(configuration: configuration, session: ExampleSession.shared)
-            return ExampleProviderDescriptor(title: "\(client.providerDisplayName) (\(regionName(region)))", client: client)
+            let keyRequirement: String?
+            if Model.self == QwenModel.self {
+                let location = region == .china ? "Beijing" : "Singapore"
+                keyRequirement = "Use a standard Model Studio API key from \(location). Coding Plan and Token Plan keys require their own endpoints."
+            } else {
+                keyRequirement = nil
+            }
+            return ExampleProviderDescriptor(
+                catalogKey: "\(name).\(region.rawValue)", title: "\(client.providerDisplayName) (\(regionName(region)))",
+                client: client, keyRequirement: keyRequirement
+            )
         }
     }
 

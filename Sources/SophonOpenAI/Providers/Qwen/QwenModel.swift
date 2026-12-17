@@ -13,6 +13,8 @@ import SophonCore
 
 /// Alibaba Model Studio (Qwen) presets.
 public enum QwenModel: OpenAIRegionalModel {
+    case qwen4Max
+    case qwen4_35BA3B
     case qwen38Max
     case qwen37Max
     case qwen37Plus

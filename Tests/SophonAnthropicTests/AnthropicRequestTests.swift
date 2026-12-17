@@ -146,6 +146,16 @@ struct AnthropicRequestTests {
     }
 
     @Test
+    func `The 2026 API version omits temperature even on models that previously accepted it`() throws {
+        let client = AnthropicAPIClient(configuration: AnthropicClientConfiguration(
+            keychainAccount: "com.sophon.tests.anthropic", defaults: LLMTestSupport.makeDefaults(), apiVersion: "2026-10-21"
+        ))
+        let request = try client.buildRequest(promptText: "P", apiKey: "k", modelID: "claude-haiku-4-5", temperature: 0.4)
+        #expect(request.value(forHTTPHeaderField: "anthropic-version") == "2026-10-21")
+        #expect(try body(request)["temperature"] == nil)
+    }
+
+    @Test
     func `Temperature is kept within the range the API takes`() throws {
         let client = makeClient()
         #expect(try body(client.buildRequest(promptText: "P", apiKey: "k", modelID: "claude-haiku-4-5", temperature: 1.5))["temperature"] as? Double == 1)
@@ -162,20 +172,23 @@ struct AnthropicRequestTests {
     ])
     func `Effort is sent only to models that accept the level`(modelID: String, level: String, sent: Bool) throws {
         let effort = try #require(AnthropicEffort(rawValue: level))
-        // The warning is written once per model and level for the process; another test may have used this pair.
-        SophonLog.resetOnce("anthropic.effort.\(modelID).\(level)")
+        // Custom IDs share a single warning per level.
+        let logModelID = modelID == "claude-future-9" ? "custom" : modelID
+        SophonLog.resetOnce("anthropic.effort.\(logModelID).\(level)")
         let recorder = LLMLogRecorder()
         let client = makeClient(effort: effort)
         let json = try body(recorder.record { try client.buildRequest(promptText: "P", apiKey: "k", modelID: modelID) })
         _ = try recorder.record { try client.buildRequest(promptText: "P", apiKey: "k", modelID: modelID) }
 
+        #expect(json["model"] as? String == modelID)
+        if logModelID == "custom" { #expect(!recorder.containsAnywhere(modelID)) }
         let config = json["output_config"] as? [String: Any]
         if sent {
             #expect(config?["effort"] as? String == level)
             #expect(recorder.entries.isEmpty)
         } else {
             #expect(config == nil, "a level the model does not take is a 400")
-            #expect(recorder.messages(at: .warning) == ["Claude: \(modelID) does not take effort '\(level)'; requests to it leave it out"], "once, not per request")
+            #expect(recorder.messages(at: .warning) == ["Claude: \(logModelID) does not take effort '\(level)'; requests to it leave it out"], "once, not per request")
         }
     }
 

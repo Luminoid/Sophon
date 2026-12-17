@@ -3,12 +3,16 @@
 //  SophonOpenAI
 //
 
+"openai.error.apiAccessRequired" = "To use the %@ API, enable pay-as-you-go with a positive credit balance or choose a paid plan that includes API access.";
 "openai.error.apiKeyMissing" = "%@ API key not set. Add it in Settings.";
 "openai.error.contentBlocked" = "The AI couldn't process this content.";
 "openai.error.insufficientQuota" = "The API account has no remaining credit. Check billing with the provider.";
 "openai.error.invalidAPIKey" = "Invalid %@ API key. Check your key in Settings.";
 "openai.error.invalidEndpoint" = "The configured API endpoint is invalid (%@).";
 "openai.error.invalidRequest" = "The provider rejected the request (%@).";
+"openai.error.modelActivationRequired" = "activate this model in the Ark console";
+"openai.error.modelCheckAccess" = "check the model or endpoint ID and your account’s access in the Ark console";
+"openai.error.modelEndpointRequired" = "use an authorized endpoint ID such as ep-… as the custom model ID";
 "openai.error.modelRetired" = "The selected model is no longer available (%@). Switched to a fallback model. Please try again.";
 "openai.error.pinnedModelRetired" = "The requested model is no longer available (%@). Your selected model was not changed.";
 "openai.error.serverError" = "AI server error (%d)";

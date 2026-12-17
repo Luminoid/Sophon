@@ -159,12 +159,10 @@ public final class GeminiAPIClient: LLMClient {
     }
 
     private func makeBaseRequest(apiKey: String, modelID: String?) throws -> URLRequest {
-        // The key rides in a header, never in the URL: NSURLError userInfo
-        // embeds the failing URL verbatim, so a query-string key would leak
-        // into every transport-error log.
+        // Keep the key in a header. A transport error can include the entire failing URL.
         let resolvedModelID = modelID ?? modelStore.current.modelID
         guard let base = URL(string: configuration.apiBaseURL), LLMHTTP.isUsableEndpoint(base), base.query() == nil, base.fragment() == nil else {
-            throw GeminiError.invalidEndpoint(configuration.apiBaseURL)
+            throw GeminiError.invalidEndpoint(LLMHTTP.endpointDescription(configuration.apiBaseURL))
         }
         // Percent-encode the (possibly user-typed) ID so a stray `?` or `#`
         // fails the URL guard instead of silently becoming a query or fragment.
@@ -322,6 +320,7 @@ public final class GeminiAPIClient: LLMClient {
             fallbackModelID: modelStore.resolvedFallback(avoiding: retiredModelIDs).modelID,
             canDownscaleImages: canDownscaleImages,
             category: .gemini,
+            logModelID: LLMModelStore<GeminiModel>.logModelID,
             metadata: Self.responseMetadata,
             buildRequest: buildRequest,
             // Gemini states how long to wait in the body (`google.rpc.RetryInfo`),
@@ -347,9 +346,11 @@ public final class GeminiAPIClient: LLMClient {
         repeat {
             let request = try makeListRequest(apiKey: apiKey, pageToken: pageToken)
             let (data, httpResponse) = try await performRequest(request)
-            try throwForStatus(httpResponse, data: data, resetsRetiredModel: false)
-            let page = try LLMHTTP.decodeBody(GeminiModelListResponse.self, from: data, describing: "the Gemini model list", category: .gemini) {
-                GeminiError.invalidResponse(.undecodableModelList)
+            let page = try LLMDiagnostic.withRequest(request) {
+                try throwForStatus(httpResponse, data: data, resetsRetiredModel: false)
+                return try LLMHTTP.decodeBody(GeminiModelListResponse.self, from: data, describing: "the Gemini model list", status: httpResponse.statusCode, category: .gemini) {
+                    GeminiError.invalidResponse(.undecodableModelList)
+                }
             }
             models += (page.models ?? []).filter(\.isGenerationModel).map(\.remoteModel)
             pageToken = page.nextPageToken
@@ -365,13 +366,14 @@ public final class GeminiAPIClient: LLMClient {
         // The configuration keeps exactly one trailing slash; the collection URL has none.
         let base = String(configuration.apiBaseURL.dropLast())
         guard var components = URLComponents(string: base),
-              let baseURL = components.url, LLMHTTP.isUsableEndpoint(baseURL) else {
-            throw GeminiError.invalidEndpoint(configuration.apiBaseURL)
+              let baseURL = components.url, LLMHTTP.isUsableEndpoint(baseURL),
+              baseURL.query() == nil, baseURL.fragment() == nil else {
+            throw GeminiError.invalidEndpoint(LLMHTTP.endpointDescription(configuration.apiBaseURL))
         }
         var items = [URLQueryItem(name: "pageSize", value: "200")]
         if let pageToken { items.append(URLQueryItem(name: "pageToken", value: pageToken)) }
         components.queryItems = items
-        guard let url = components.url else { throw GeminiError.invalidEndpoint(configuration.apiBaseURL) }
+        guard let url = components.url else { throw GeminiError.invalidEndpoint(LLMHTTP.endpointDescription(configuration.apiBaseURL)) }
         var request = URLRequest(url: url)
         request.httpMethod = "GET"
         request.timeoutInterval = configuration.requestTimeout
@@ -414,32 +416,46 @@ public final class GeminiAPIClient: LLMClient {
 
         if let apiError = geminiResponse.error {
             let code = apiError.code ?? 500
+            if code == 401 || code == 403 || apiError.indicatesInvalidAPIKey {
+                // A rejected credential may be quoted even in a 2xx envelope.
+                SophonLog.error(.gemini, "Gemini API key rejected in an HTTP \(httpResponse.statusCode) body (code \(code))")
+                throw GeminiError.invalidAPIKey
+            }
+            Self.debugError(apiError, status: code, data: data, response: httpResponse)
             let detail = LLMErrorDetail(providerMessage: apiError.message, retryAfter: apiError.retryDelaySeconds)
             if code == 429, let quotaID = apiError.exhaustedDailyQuotaID {
                 throw Self.dailyQuotaExceeded(quotaID: quotaID, context: "code 429 in an HTTP \(httpResponse.statusCode) body", detail: detail)
             }
-            SophonLog.error(.gemini, "Gemini API error in an HTTP \(httpResponse.statusCode) body (code \(code), \(apiError.status ?? "no status"))", private: apiError.message)
+            SophonLog.error(.gemini, "Gemini API error in an HTTP \(httpResponse.statusCode) body (code \(code), \(apiError.status.map(LLMDiagnostic.token) ?? "no status"))")
             throw GeminiError.serverError(code, detail)
         }
         // Read once, and only for a failure line: the loop's success line reads its own.
-        lazy var metadata = Self.responseMetadata(data: data, response: httpResponse).logSuffix
+        lazy var metadata = Self.responseMetadata(data: data, response: httpResponse)
+        func debugResponse(_ summary: String) {
+            guard SophonLog.isLogging(.debug) else { return }
+            guard LLMDiagnostic.allSafe(geminiResponse.blockReason, geminiResponse.finishReason, metadata.requestID, LLMHTTP.requestID(in: httpResponse)) else { return }
+            LLMDiagnostic.debugText(.gemini, summary, geminiResponse.extractedText)
+        }
         if let blockReason = geminiResponse.blockReason {
-            SophonLog.warning(.gemini, "Gemini response blocked: \(blockReason)\(metadata)")
+            debugResponse("Gemini blocked response text")
+            SophonLog.warning(.gemini, "Gemini response blocked: \(LLMDiagnostic.token(blockReason))\(metadata.logSuffix)")
             throw GeminiError.contentBlocked(blockReason)
         }
         if geminiResponse.isTruncated {
+            debugResponse("Gemini truncated response text")
             let limit = configuration.maxOutputTokens.map { "maxOutputTokens \($0)" } ?? "the model's default output limit"
-            SophonLog.warning(.gemini, "Gemini response truncated (MAX_TOKENS) at \(limit)\(metadata)")
+            SophonLog.warning(.gemini, "Gemini response truncated (MAX_TOKENS) at \(limit)\(metadata.logSuffix)")
             throw GeminiError.responseTruncated
         }
         // Any other early stop (OTHER, MALFORMED_RESPONSE, a tool call nobody asked
         // for) leaves partial text at best, which must not pass for a complete answer.
         if let reason = geminiResponse.unexpectedFinishReason {
-            SophonLog.warning(.gemini, "Gemini response ended early (\(reason))\(metadata)")
+            debugResponse("Gemini unfinished response text")
+            SophonLog.warning(.gemini, "Gemini response ended early (\(LLMDiagnostic.token(reason)))\(metadata.logSuffix)")
             throw GeminiError.invalidResponse(.unexpectedFinish)
         }
         guard let text = geminiResponse.extractedText, !text.isEmpty else {
-            SophonLog.warning(.gemini, "Gemini response carried no text (finish reason: \(geminiResponse.finishReason ?? "none"))\(metadata)")
+            SophonLog.warning(.gemini, "Gemini response carried no text (finish reason: \(geminiResponse.finishReason.map(LLMDiagnostic.token) ?? "none"))\(metadata.logSuffix)")
             throw GeminiError.invalidResponse(.emptyText)
         }
         return text
@@ -453,15 +469,14 @@ public final class GeminiAPIClient: LLMClient {
         let status = httpResponse.statusCode
         guard !(200 ... 299).contains(status) else { return }
         let apiError = Self.apiError(in: data)
-        // The API's message can quote the request, so it only ever goes to the private part.
-        let providerText = apiError?.message ?? (data.isEmpty ? nil : "body is not an API error: \(LLMHTTP.unrecognizedBodyDetail(data, status: status))")
+        Self.debugError(apiError, status: status, data: data, response: httpResponse)
         let detail = LLMErrorDetail(
             providerMessage: apiError?.message,
             retryAfter: LLMHTTP.retryAfterSeconds(from: httpResponse, cap: LLMRetryPolicy.delayCeiling)
                 ?? apiError?.retryDelaySeconds.map { min($0, LLMRetryPolicy.delayCeiling) },
             requestID: LLMHTTP.requestID(in: httpResponse)
         )
-        let statusName = apiError?.status.map { ", \($0)" } ?? ""
+        let statusName = apiError?.status.map { ", \(LLMDiagnostic.token($0))" } ?? ""
 
         switch status {
         case 400:
@@ -470,7 +485,7 @@ public final class GeminiAPIClient: LLMClient {
                 SophonLog.error(.gemini, "Gemini API key rejected (HTTP 400, API_KEY_INVALID)")
                 throw GeminiError.invalidAPIKey
             }
-            SophonLog.error(.gemini, "Gemini API rejected the request (HTTP 400\(statusName))", private: providerText)
+            SophonLog.error(.gemini, "Gemini API rejected the request (HTTP 400\(statusName))")
             throw GeminiError.invalidRequest(apiError?.message ?? "HTTP 400")
         case 401, 403:
             // The status name, not the message: a rejection may quote what was sent.
@@ -483,19 +498,34 @@ public final class GeminiAPIClient: LLMClient {
             )
             throw outcome == .pinned ? GeminiError.pinnedModelRetired(requested) : GeminiError.modelRetired(requested)
         case 413:
-            SophonLog.warning(.gemini, "Gemini API request too large (HTTP 413\(statusName))", private: providerText)
+            SophonLog.warning(.gemini, "Gemini API request too large (HTTP 413\(statusName))")
             throw GeminiError.requestTooLarge
         case 429:
             if let quotaID = apiError?.exhaustedDailyQuotaID {
                 throw Self.dailyQuotaExceeded(quotaID: quotaID, context: "HTTP 429\(statusName)", detail: detail)
             }
             let wait = detail.retryAfter.map { String(format: "; the server asks for %.0fs", $0) } ?? ""
-            SophonLog.warning(.gemini, "Gemini API rate limited (HTTP 429\(statusName))\(wait)", private: providerText)
+            SophonLog.warning(.gemini, "Gemini API rate limited (HTTP 429\(statusName))\(wait)")
             throw GeminiError.rateLimited(detail)
         default:
-            SophonLog.error(.gemini, "Gemini API server error (HTTP \(status)\(statusName))", private: providerText)
+            SophonLog.error(.gemini, "Gemini API server error (HTTP \(status)\(statusName))")
             throw GeminiError.serverError(status, detail)
         }
+    }
+
+    /// A gateway can wrap an authentication failure in a different HTTP status.
+    private static func debugError(_ error: GeminiResponse.GeminiAPIError?, status: Int, data: Data, response: HTTPURLResponse) {
+        guard SophonLog.isLogging(.debug), ![401, 403, 407].contains(error?.code ?? status),
+              LLMDiagnostic.allSafe(error?.status, error?.exhaustedDailyQuotaID, LLMHTTP.requestID(in: response)) else { return }
+        let providerStatus = error?.status?.uppercased() ?? ""
+        guard !["UNAUTHENTICATED", "PERMISSION_DENIED"].contains(providerStatus), !providerStatus.hasPrefix("API_KEY_") else { return }
+        for detail in error?.details ?? [] {
+            guard LLMDiagnostic.allSafe(detail.reason) else { return }
+            let reason = detail.reason?.uppercased() ?? ""
+            if reason.hasPrefix("API_KEY_") || reason.hasPrefix("ACCESS_TOKEN_") { return }
+        }
+        guard LLMDiagnostic.allSafe(responseMetadata(data: data, response: response).requestID) else { return }
+        LLMDiagnostic.debugError(.gemini, "Gemini API error details (code \(status))", status: status, message: error?.message, body: data)
     }
 
     /// A 429 whose `QuotaFailure` names a per-day quota, which a retry cannot
@@ -505,7 +535,7 @@ public final class GeminiAPIClient: LLMClient {
     /// is not when the cap lifts, so the detail drops the wait and keeps the
     /// message and request ID.
     private static func dailyQuotaExceeded(quotaID: String, context: String, detail: LLMErrorDetail) -> GeminiError {
-        SophonLog.error(.gemini, "Gemini API daily quota exhausted (\(context), quota \(quotaID))", private: detail.providerMessage)
+        SophonLog.error(.gemini, "Gemini API daily quota exhausted (\(context), quota \(LLMDiagnostic.token(quotaID)))")
         return .dailyQuotaExceeded(LLMErrorDetail(providerMessage: detail.providerMessage, requestID: detail.requestID))
     }
 
@@ -532,12 +562,17 @@ public final class GeminiAPIClient: LLMClient {
     nonisolated static func responseMetadata(data: Data, response: HTTPURLResponse) -> LLMResponseMetadata {
         let body = try? JSONDecoder().decode(GeminiResponseMetadata.self, from: data)
         let usage = body?.usageMetadata
-        let output = usage.flatMap { usage in
-            usage.candidatesTokenCount.map { $0 + (usage.thoughtsTokenCount ?? 0) } ?? usage.thoughtsTokenCount
+        let output = usage.flatMap { usage -> Int? in
+            guard usage.candidatesTokenCount != nil || usage.thoughtsTokenCount != nil else { return nil }
+            let candidates = usage.candidatesTokenCount ?? 0
+            let thoughts = usage.thoughtsTokenCount ?? 0
+            guard candidates >= 0, thoughts >= 0 else { return nil }
+            let (total, overflow) = candidates.addingReportingOverflow(thoughts)
+            return overflow ? nil : total
         }
         return LLMResponseMetadata(
             requestID: body?.responseId ?? LLMHTTP.requestID(in: response),
-            inputTokens: usage?.promptTokenCount,
+            inputTokens: usage?.promptTokenCount.flatMap { $0 >= 0 ? $0 : nil },
             outputTokens: output
         )
     }

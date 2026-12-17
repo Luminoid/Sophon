@@ -235,14 +235,18 @@ extension OpenAICompatibleClient: ExampleProviderClient {
 
 @MainActor
 struct ExampleProviderDescriptor {
-    static let defaultListModelsNote = "Every model the provider serves right now, from its listing endpoint."
+    static let defaultListModelsNote = "The models listed depend on the provider and your account."
 
+    /// Stable selection key, including the region when applicable.
     let title: String
+    let isSupported: Bool
     let client: any LLMClient
     let configuration: any LLMProviderConfiguration
     let freeAccess: LLMProviderFreeAccess
     /// Where the user gets an API key; nil when the provider publishes no page for it.
     let keyHintURL: URL?
+    /// Requirements specific to the selected endpoint, shown before saving a key and on rejection.
+    let keyRequirement: String?
     /// The day the catalog's presets were last checked against the provider's pages.
     let catalogVerifiedOn: Date
     /// What `listModels` returns, for the Settings footnote.
@@ -251,13 +255,21 @@ struct ExampleProviderDescriptor {
     /// The client's `encodeImages` at its default size and quality.
     let encodeImages: @MainActor ([UIImage]) async throws -> [LLMPart]
     let modelOptions: () -> [ExampleModelOption]
-    let selectCustomModel: (String) -> Void
+    let canSelectCustomModel: (String) -> Bool
+    let selectCustomModel: (String) -> Bool
     let currentModelName: () -> String
-    let isCustomModelSelected: () -> Bool
+    private let readLogModelID: () -> String
     /// Whether the model in use takes images, as far as the catalog knows; a custom ID counts as able.
     let currentModelAcceptsImages: () -> Bool
 
     var accessGroup: ExampleAccessGroup { ExampleAccessGroup(freeAccess) }
+
+    /// Only compiled preset IDs are safe for public logs. An arbitrary ID can
+    /// include personal information or a credential pasted into the wrong field.
+    var logModelID: String { readLogModelID() }
+
+    /// Display only. A change in support must leave saved selections intact.
+    var taggedTitle: String { isSupported ? "\(title) · Supported" : title }
 
     /// The provider's free-access terms, for the top of its settings page.
     var accessDescription: String { freeAccess.note ?? ExampleAccessGroup.paid.footer }
@@ -272,35 +284,57 @@ struct ExampleProviderDescriptor {
     }
 
     /// - Parameters:
+    ///   - catalogKey: A fixed feed key for this provider and region.
     ///   - title: Defaults to the client's `providerDisplayName`; a region row names its region.
     ///   - listModels: Overrides the client's `listModels()`; OpenRouter lists only its free roster.
     init<Client: ExampleProviderClient>(
+        catalogKey: String,
         title: String? = nil,
         client: Client,
+        keyRequirement: String? = nil,
         listModels: (@MainActor () async throws -> [LLMRemoteModel])? = nil,
         listModelsNote: String = Self.defaultListModelsNote
     ) {
         let store = client.modelStore
         self.title = title ?? client.providerDisplayName
+        isSupported = LLMSupportedProvider(rawValue: catalogKey)?.supports(Client.Model.self) == true
         self.client = client
         configuration = client.configuration
         freeAccess = client.freeAccess
         keyHintURL = client.keyHintURL
+        self.keyRequirement = keyRequirement
         catalogVerifiedOn = Client.Model.verifiedOn
         self.listModelsNote = listModelsNote
         self.listModels = listModels ?? { try await client.listModels() }
         encodeImages = { try await client.encodeImages($0, maxDimension: LLMImageEncoder.maxImageDimension, quality: LLMImageEncoder.imageCompressionQuality) }
+        // Validate both spellings when the provider normalizes an ID (for
+        // example, Gemini strips a leading "models/" before sending it).
+        let isSafe: (String) -> Bool = { id in
+            guard LLMModelID.isSafeForSelection(id) else { return false }
+            let requestID = Client.Model.custom(id).modelID
+            return requestID == id || LLMModelID.isSafeForSelection(requestID)
+        }
+        canSelectCustomModel = isSafe
         modelOptions = {
             let current = store.current
-            return store.availableModels.map { model in
-                ExampleModelOption(title: model.displayName, subtitle: ExampleModelOption.subtitle(for: model.info), isSelected: model == current) {
+            let additions = ExampleProviders.catalog?.additions(for: Client.Model.self, provider: catalogKey) ?? []
+            return (store.availableModels + additions.filter { isSafe($0.modelID) }).map { model in
+                let subtitle = model.isCustom ? "From GitHub · Check pricing and capabilities before use" : ExampleModelOption.subtitle(for: model.info)
+                return ExampleModelOption(title: model.displayName, subtitle: subtitle, isSelected: model == current) {
                     store.select(model)
                 }
             }
         }
-        selectCustomModel = { store.select(Client.Model.custom($0)) }
+        selectCustomModel = { id in
+            guard isSafe(id) else { return false }
+            store.select(Client.Model.custom(id))
+            return true
+        }
         currentModelName = { store.current.displayName }
-        isCustomModelSelected = { store.current.isCustom }
+        readLogModelID = {
+            let model = store.current
+            return model.isCustom ? "custom" : model.modelID
+        }
         currentModelAcceptsImages = { store.current.info.supportsImageInput }
     }
 

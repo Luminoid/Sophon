@@ -3,8 +3,8 @@
 //  SophonOpenAI
 //
 //  The Moonshot Kimi catalog type and its endpoints: the cases, the custom-ID
-//  escape hatch, the China and international endpoint presets (each with its
-//  own free access), and the client typealiases. The model list (presets,
+//  escape hatch, the China and international endpoint presets, and the
+//  client typealiases. The model list (presets,
 //  metadata, lifecycle, recommended pair) lives in KimiModel+Catalog.swift.
 //
 
@@ -13,6 +13,8 @@ import SophonCore
 
 /// Moonshot Kimi presets.
 public enum KimiModel: OpenAIRegionalModel {
+    case kimiK31Pro
+    case kimiK31ProHighSpeed
     case kimiK3
     case kimiK26
     case kimiK27Code
@@ -22,16 +24,13 @@ public enum KimiModel: OpenAIRegionalModel {
     public static func endpoint(region: OpenAIEndpointRegion) -> OpenAIEndpoint {
         switch region {
         case .international:
-            // No signup credit here (a voucher comes only after $5 of top-ups).
-            endpoint(baseURL: "https://api.moonshot.ai/v1", keyHint: "https://platform.kimi.ai/console/api-keys", freeAccess: .none)
+            endpoint(baseURL: "https://api.moonshot.ai/v1", keyHint: "https://platform.kimi.ai/console/api-keys")
         case .china:
-            endpoint(baseURL: "https://api.moonshot.cn/v1", keyHint: "https://platform.kimi.com/console/api-keys", freeAccess: freeAccess)
+            endpoint(baseURL: "https://api.moonshot.cn/v1", keyHint: "https://platform.kimi.com/console/api-keys")
         }
     }
 
-    /// The two regions differ in where they answer, where a key comes from,
-    /// and whether a new account gets a voucher.
-    private static func endpoint(baseURL: String, keyHint: String, freeAccess: LLMProviderFreeAccess) -> OpenAIEndpoint {
+    private static func endpoint(baseURL: String, keyHint: String) -> OpenAIEndpoint {
         OpenAIEndpoint(
             displayName: "Kimi",
             keyPrefix: "kimi",

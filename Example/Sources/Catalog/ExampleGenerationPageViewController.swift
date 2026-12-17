@@ -111,7 +111,8 @@ class ExampleGenerationPageViewController: ExamplePageViewController {
         let message = error.localizedDescription
         switch (error as? any LLMClientError)?.kind {
         case .apiKeyMissing, .invalidAPIKey:
-            return "\(message) The picker above leads to the settings of \(provider.title), where the key is stored."
+            let guidance = provider.keyRequirement ?? "The picker above leads to the settings of \(provider.title), where the key is stored."
+            return "\(message) \(guidance)"
         default:
             return message
         }

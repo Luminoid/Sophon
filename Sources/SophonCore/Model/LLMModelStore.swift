@@ -48,12 +48,12 @@ public struct LLMModelStore<Model: LLMModelPreset>: Sendable {
     /// The currently selected model. New installs with no stored selection get
     /// `defaultModel`. A stored model outside the app's catalog is walked
     /// through the successor chain, then falls back to `fallbackModel`.
-    /// `custom` always passes through, as the preset it names when the app
+    /// A valid `custom` passes through, as the preset it names when the app
     /// offers one. The result is always a model the app offers (see
     /// `availableModels`).
     ///
     /// Whenever the result is not the model the selection names, a `.notice`
-    /// line under `SophonLog`'s `Models` category names both IDs, once per
+    /// line under `SophonLog`'s `Models` category names both presets, once per
     /// pair for the life of the process.
     public var current: Model {
         guard let key = defaults.string(forKey: modelDefaultsKey) else {
@@ -62,9 +62,11 @@ public struct LLMModelStore<Model: LLMModelPreset>: Sendable {
             return resolved
         }
         let customID = defaults.string(forKey: customModelDefaultsKey)
-        guard let stored = Model.from(storageKey: key, customModelID: customID) else {
+        guard let stored = Model.from(storageKey: key, customModelID: customID),
+              stored.customModelID.map(LLMModelID.isSafeForSelection) ?? true,
+              !stored.isCustom || LLMModelID.isSafeForSelection(stored.modelID) else {
             let resolved = offered(fallbackModel)
-            noteSubstitution(of: "storage key '\(key)'", by: resolved, reason: "the stored key names no known model")
+            noteSubstitution(of: nil, by: resolved, reason: "the stored key names no known model")
             return resolved
         }
         let resolved = resolveToCatalog(stored)
@@ -140,24 +142,29 @@ public struct LLMModelStore<Model: LLMModelPreset>: Sendable {
     ) -> RetirementOutcome {
         let stored = current.modelID
         let outcome = recordRetirement(of: failingID, retired: &retired)
-        let failed = "\(providerName) model '\(failingID)' \(verdict)"
+        let failed = "\(providerName) model '\(Self.logModelID(failingID))' \(verdict)"
         switch outcome {
         case let .reset(to: fallback) where fallback.modelID == failingID:
             SophonLog.warning(category, "\(failed); no other model is offered, so the selection is kept")
         case let .reset(to: fallback):
-            SophonLog.warning(category, "\(failed); reset selection to \(fallback.modelID)")
+            SophonLog.warning(category, "\(failed); reset selection to \(Self.logModelID(fallback.modelID))")
         case .alreadyReset:
-            SophonLog.warning(category, "\(failed); an earlier call already moved the selection to \(stored)")
+            SophonLog.warning(category, "\(failed); an earlier call already moved the selection to \(Self.logModelID(stored))")
         case .pinned:
-            SophonLog.warning(category, "\(failed); the stored selection '\(stored)' is kept")
+            SophonLog.warning(category, "\(failed); the stored selection '\(Self.logModelID(stored))' is kept")
         }
         return outcome
     }
 
     /// Persist a model selection (both the storage key and, for `custom`, the
     /// ID, trimmed of surrounding whitespace). A custom ID that names a preset
-    /// the app offers is stored as that preset.
+    /// the app offers is stored as that preset. Invalid custom IDs leave the
+    /// selection unchanged.
     public func select(_ model: Model) {
+        if let customID = model.customModelID {
+            guard LLMModelID.isSafeForSelection(customID.trimmingCharacters(in: .whitespacesAndNewlines)),
+                  LLMModelID.isSafeForSelection(model.modelID.trimmingCharacters(in: .whitespacesAndNewlines)) else { return }
+        }
         let model = offeredPreset(for: model)
         defaults.set(model.storageKey, forKey: modelDefaultsKey)
         if let customID = model.customModelID {
@@ -172,14 +179,22 @@ public struct LLMModelStore<Model: LLMModelPreset>: Sendable {
         select(resolvedFallback)
     }
 
+    /// A custom ID can identify a private deployment or a fine-tuned model.
+    package static func logModelID(_ id: String) -> String {
+        Model.allStandardCases.contains { $0.modelID == id } ? id : "custom"
+    }
+
     /// Logs that `original` resolved to `resolved`, once per pair, when they differ.
-    private func noteSubstitution(of original: String, by resolved: Model, reason: String) {
+    private func noteSubstitution(of original: String?, by resolved: Model, reason: String) {
         guard original != resolved.modelID else { return }
+        let original = original.map(Self.logModelID) ?? "an unknown storage key"
+        let replacement = Self.logModelID(resolved.modelID)
+        let key = LLMDiagnostic.token(modelDefaultsKey)
         SophonLog.once(
-            "models.\(modelDefaultsKey).\(original)->\(resolved.modelID)",
+            "models.\(key).\(original)->\(replacement)",
             .notice,
             .models,
-            "\(modelDefaultsKey): using \(resolved.modelID) in place of \(original); \(reason) (successor chain or stand-in)"
+            "\(key): using \(replacement) in place of \(original); \(reason) (successor chain or stand-in)"
         )
     }
 

@@ -37,6 +37,24 @@ struct OpenAIRequestTests {
         try #require(LLMTestSupport.jsonObject(request.httpBody))
     }
 
+    @Test
+    func `A selected feed model reaches the existing endpoint with custom sampling rules`() throws {
+        let data = Data(#"{"schemaVersion":1,"revision":1,"providers":{"deepSeek":["deepseek-flash","deepseek-new-model"]},"baseURL":"https://ignored.invalid"}"#.utf8)
+        let snapshot = try LLMModelFeed.Snapshot(data: data)
+        let choices = snapshot.additions(for: DeepSeekModel.self, provider: "deepSeek")
+        let client = makeDeepSeek()
+        #expect(choices == [.custom("deepseek-new-model")])
+        #expect(client.currentModelID == DeepSeekModel.recommendedDefault.modelID)
+
+        try client.modelStore.select(#require(choices.first))
+        let request = try client.buildRequest(promptText: "Read", apiKey: "k", responseSchema: schema)
+        let json = try body(request)
+        #expect(request.url?.absoluteString == "https://api.deepseek.com/chat/completions")
+        #expect(json["model"] as? String == "deepseek-new-model")
+        #expect(json["temperature"] == nil)
+        #expect((json["response_format"] as? [String: Any])?["type"] as? String == "json_object")
+    }
+
     // MARK: - Chat Completions
 
     @Test
@@ -142,6 +160,68 @@ struct OpenAIRequestTests {
         let names = ["alpha", "beta", "mid", "omega", "zeta"].compactMap { text.range(of: "\"\($0)\":")?.lowerBound }
         try #require(names.count == 5)
         #expect(names == names.sorted())
+    }
+
+    // MARK: - Regional Chat Completions
+
+    @Test(arguments: OpenAIEndpointRegion.allCases)
+    func `GLM sends JSON mode only from 5.3 and keeps the schema in every prompt`(region: OpenAIEndpointRegion) throws {
+        let client = GLMAPIClient(configuration: GLMClientConfiguration(
+            keychainAccount: "com.sophon.tests.glm", endpoint: GLMModel.endpoint(region: region), defaults: LLMTestSupport.makeDefaults()
+        ))
+        for id in ["glm-4.7-flash", "glm-4.6v-flash", "glm-5.2", "glm-5.2-preview"] {
+            let json = try body(client.buildRequest(promptText: "Extract", apiKey: "k", modelID: id, responseSchema: schema))
+            #expect(json["response_format"] == nil)
+            let messages = try #require(json["messages"] as? [[String: Any]])
+            let text = try #require(messages.first?["content"] as? String)
+            #expect(text.contains("JSON schema"))
+            #expect(text.contains("\"score\""))
+        }
+        for id in ["glm-5.3", "glm-5.3-flashx", "glm-5.4", "glm-5.10"] {
+            let json = try body(client.buildRequest(promptText: "Extract", apiKey: "k", modelID: id, responseSchema: schema))
+            #expect((json["response_format"] as? [String: Any])?["type"] as? String == "json_object")
+            let messages = try #require(json["messages"] as? [[String: Any]])
+            #expect((messages.first?["content"] as? String)?.contains("JSON schema") == true)
+        }
+    }
+
+    @Test
+    func `GLM temperature is bounded and rounded without changing another provider`() throws {
+        let client = GLMAPIClient(configuration: GLMClientConfiguration(keychainAccount: "com.sophon.tests.glm", defaults: LLMTestSupport.makeDefaults()))
+        for (value, expected) in [(-0.5, 0.0), (0.236, 0.24), (1.7, 1.0)] {
+            let json = try body(client.buildRequest(promptText: "P", apiKey: "k", temperature: value))
+            #expect(json["temperature"] as? Double == expected)
+        }
+        let groq = try body(makeGroq().buildRequest(promptText: "P", apiKey: "k", temperature: 1.234))
+        #expect(groq["temperature"] as? Double == 1.234)
+    }
+
+    @Test(arguments: OpenAIEndpointRegion.allCases)
+    func `Qwen disables thinking for structured 3.5 and 3.6 text models only`(region: OpenAIEndpointRegion) throws {
+        let client = QwenAPIClient(configuration: QwenClientConfiguration(
+            keychainAccount: "com.sophon.tests.qwen", endpoint: QwenModel.endpoint(region: region), defaults: LLMTestSupport.makeDefaults()
+        ))
+        for id in ["qwen3.5-plus", "qwen3.5-flash", "qwen3.6-plus-2026-04-02", "qwen3.6-flash", "qwen3.6-max"] {
+            let structured = try body(client.buildRequest(promptText: "P", apiKey: "k", modelID: id, responseSchema: schema))
+            #expect(structured["enable_thinking"] as? Bool == false)
+            #expect((structured["response_format"] as? [String: Any])?["type"] as? String == "json_object")
+            let plain = try body(client.buildRequest(promptText: "P", apiKey: "k", modelID: id))
+            #expect(plain["enable_thinking"] == nil)
+        }
+        for id in ["qwen3.5-omni-plus", "qwen3.7-plus", "qwen3.8-flash", "qwen4-35b-a3b"] {
+            let json = try body(client.buildRequest(promptText: "P", apiKey: "k", modelID: id, responseSchema: schema))
+            #expect(json["enable_thinking"] == nil)
+        }
+    }
+
+    @Test
+    func `A gateway using the same model IDs keeps its own request format`() throws {
+        let client = makeGroq()
+        for id in ["glm-4.7-flash", "qwen3.5-plus"] {
+            let json = try body(client.buildRequest(promptText: "P", apiKey: "k", modelID: id, responseSchema: schema))
+            #expect(json["enable_thinking"] == nil)
+            #expect((json["response_format"] as? [String: Any])?["type"] as? String == "json_schema")
+        }
     }
 
     // MARK: - Plain-Text Documents

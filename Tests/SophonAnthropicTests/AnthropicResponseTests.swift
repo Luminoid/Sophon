@@ -144,6 +144,9 @@ struct AnthropicResponseTests {
             Issue.record("Expected responseTruncated for \(reason)")
         }
         #expect(recorder.messages(at: .warning) == ["Claude response truncated (\(reason)) at maxOutputTokens 16000"])
+        #expect(!recorder.contains("partial"))
+        #expect(recorder.entries(at: .debug).compactMap(\.privateDetail) == ["partial"])
+        #expect(recorder.entries(at: .warning).allSatisfy { $0.privateDetail == nil })
     }
 
     @Test
@@ -167,6 +170,9 @@ struct AnthropicResponseTests {
             Issue.record("Expected invalidResponse for \(reason)")
         }
         #expect(recorder.messages(at: .warning) == ["Claude response ended early (\(reason))"])
+        #expect(!recorder.contains("partial"))
+        #expect(recorder.entries(at: .debug).compactMap(\.privateDetail) == ["partial"])
+        #expect(recorder.entries(at: .warning).allSatisfy { $0.privateDetail == nil })
     }
 
     @Test(arguments: ["end_turn", "stop_sequence"])
@@ -183,22 +189,28 @@ struct AnthropicResponseTests {
             Issue.record("Expected contentBlocked(refusal)")
         }
         #expect(recorder.messages(at: .warning) == ["Claude refused the request (cyber)"])
+        #expect(recorder.entries(at: .debug).isEmpty, "No visible refusal text")
+        #expect(!recorder.containsAnywhere("declined"))
     }
 
     @Test
-    func `A refusal keeps its text out of every public message, debug lines included`() {
+    func `A refusal exposes only visible text in the private debug detail`() {
         let recorder = LLMLogRecorder()
-        let body = Data(#"{"content":[{"type":"text","text":"Not for Dana"}],"stop_reason":"refusal","stop_details":{"type":"refusal","category":"cyber","explanation":"Dana's ask"}}"#.utf8)
+        let body = Data(#"""
+        {"content":[{"type":"thinking","text":"hidden reasoning","signature":"secret signature"},{"type":"text","text":"Not for Dana"}],
+        "stop_reason":"refusal","stop_details":{"type":"refusal","category":"cyber","explanation":"Dana's ask"}}
+        """#.utf8)
         let client = makeClient()
         if case .contentBlocked("refusal")? = caught(recording: recorder, { _ = try client.extractPlainTextResponse(data: body, httpResponse: LLMTestSupport.makeHTTPResponse(status: 200)) }) {} else {
             Issue.record("Expected contentBlocked(refusal)")
         }
         #expect(recorder.messages(at: .warning) == ["Claude refused the request (cyber)"])
-        #expect(!recorder.contains("Dana"), "the refusal is model output: no public message carries it, at any level")
-        let privateLevels = recorder.entries.filter { $0.privateDetail?.contains("Dana") == true }.map(\.level)
-        #expect(privateLevels.allSatisfy { $0 == .debug }, "where it is written at all, it is a debug line's private part")
-        #expect(recorder.messages(at: .debug) == ["Claude refusal text"])
-        #expect(recorder.entries(at: .debug).first?.privateDetail == "Not for Dana\nDana's ask", "the text and the safeguard's explanation")
+        #expect(!recorder.contains("Dana"))
+        #expect(recorder.entries(at: .debug).compactMap(\.privateDetail) == ["Not for Dana"])
+        #expect(recorder.entries(at: .warning).allSatisfy { $0.privateDetail == nil })
+        #expect(!recorder.containsAnywhere("hidden reasoning"))
+        #expect(!recorder.containsAnywhere("secret signature"))
+        #expect(!recorder.containsAnywhere("Dana's ask"))
     }
 
     @Test
@@ -260,8 +272,20 @@ struct AnthropicResponseTests {
         }
     }
 
+    @Test(arguments: ["authentication_error", "permission_error"])
+    func `Authentication errors suppress debug details even behind a gateway`(type: String) {
+        let recorder = LLMLogRecorder()
+        let body = Data(#"{"error":{"type":"\#(type)","message":"Account details"}}"#.utf8)
+        let error = caught(recording: recorder) {
+            _ = try makeClient().extractPlainTextResponse(data: body, httpResponse: LLMTestSupport.makeHTTPResponse(status: 400))
+        }
+        #expect(error != nil)
+        #expect(!recorder.containsAnywhere("Account details"))
+        #expect(recorder.entries(at: .debug).isEmpty)
+    }
+
     @Test
-    func `Rate-limit and overload log lines carry the API's message privately, and the request ID publicly`() {
+    func `Rate limit and overload logs keep provider messages in private debug detail`() {
         let recorder = LLMLogRecorder()
         let client = makeClient()
         let message = "This request would exceed your organization's rate limit of 50 requests per minute."
@@ -280,7 +304,10 @@ struct AnthropicResponseTests {
             "Claude API rate limited (HTTP 429, rate_limit_error, request req_1); the server asks for 20s",
             "Claude API overloaded (HTTP 529, overloaded_error)",
         ])
-        #expect(recorder.entries(at: .warning).map(\.privateDetail) == [message, "Overloaded"])
+        #expect(!recorder.contains(message))
+        #expect(!recorder.contains("Overloaded"))
+        #expect(recorder.entries(at: .debug).compactMap(\.privateDetail) == [message, "Overloaded"])
+        #expect(recorder.entries(at: .warning).allSatisfy { $0.privateDetail == nil })
         guard case let .rateLimited(detail)? = rateLimited else {
             Issue.record("Expected rateLimited")
             return
@@ -289,7 +316,29 @@ struct AnthropicResponseTests {
     }
 
     @Test
-    func `A body that is no API error is quoted in the private part only`() {
+    func `An unsafe error type and request ID are excluded from logs`() {
+        let recorder = LLMLogRecorder()
+        let body = Data(#"{"error":{"type":"Dana shared a file","message":"Private content"}}"#.utf8)
+        let requestID = "sk-ant-api03-secret"
+        let response = LLMTestSupport.makeHTTPResponse(status: 500, headers: ["request-id": requestID])
+
+        let failure = caught(recording: recorder) {
+            _ = try makeClient().extractPlainTextResponse(data: body, httpResponse: response)
+        }
+        guard case let .serverError(500, detail)? = failure else {
+            Issue.record("Expected serverError(500)")
+            return
+        }
+        #expect(detail.requestID == requestID)
+        #expect(detail.providerMessage == "Private content")
+        #expect(recorder.contains("HTTP 500"))
+        #expect(!recorder.containsAnywhere("Dana"))
+        #expect(!recorder.containsAnywhere("Private content"))
+        #expect(!recorder.containsAnywhere(requestID))
+    }
+
+    @Test
+    func `Unexpected HTML is available only in the private debug detail`() {
         let recorder = LLMLogRecorder()
         if case .serverError(502, _)? = caught(recording: recorder, { _ = try makeClient().extractPlainTextResponse(
             data: Data("<html>Bad Gateway</html>".utf8),
@@ -298,7 +347,9 @@ struct AnthropicResponseTests {
             Issue.record("Expected serverError(502)")
         }
         #expect(recorder.messages(at: .error) == ["Claude API server error (HTTP 502, no error body)"])
-        #expect(recorder.entries(at: .error).first?.privateDetail == "body is not an API error: <html>Bad Gateway</html>")
+        #expect(!recorder.contains("Bad Gateway"))
+        #expect(recorder.entries(at: .error).allSatisfy { $0.privateDetail == nil })
+        #expect(recorder.entries(at: .debug).compactMap(\.privateDetail) == ["<html>Bad Gateway</html>"])
     }
 
     @Test

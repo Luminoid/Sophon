@@ -61,11 +61,28 @@ public protocol LLMClient: AnyObject, Sendable {
         retryPolicy: LLMRetryPolicy?
     ) async throws -> String
 
+    /// An assistant turn to append to this client's conversation. Use this
+    /// instead of rebuilding history from displayed text when a provider
+    /// requires additional, private continuation data. A nil policy uses
+    /// the client's configured retry behavior.
+    func generateReply(label: String, contents: [LLMMessage], retryPolicy: LLMRetryPolicy?) async throws -> LLMMessage
+
     /// The models the provider serves right now, from its listing endpoint.
     func listModels() async throws -> [LLMRemoteModel]
 }
 
 public extension LLMClient {
+    /// Generate a reply with the client's configured retry behavior.
+    func generateReply(label: String, contents: [LLMMessage]) async throws -> LLMMessage {
+        try await generateReply(label: label, contents: contents, retryPolicy: nil)
+    }
+
+    /// Clients with text-only replies can use this default implementation.
+    func generateReply(label: String, contents: [LLMMessage], retryPolicy: LLMRetryPolicy?) async throws -> LLMMessage {
+        let text = try await generateText(label: label, contents: contents, temperature: 0.3, retryPolicy: retryPolicy)
+        return LLMMessage(parts: [.text(text)], role: .assistant)
+    }
+
     /// `generateStructured` with the defaults the concrete clients use: no
     /// media parts, no schema, a low temperature, the configured retry policy.
     func generateStructured<T: Decodable>(

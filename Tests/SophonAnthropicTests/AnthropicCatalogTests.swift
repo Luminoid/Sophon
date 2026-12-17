@@ -20,7 +20,7 @@ struct AnthropicCatalogTests {
     private static func isPreset(_ model: AnthropicModel) -> Bool {
         switch model {
         case .claudeOpus55, .claudeSonnet55, .claudeHaiku55, .claudeOpus5, .claudeSonnet5,
-             .claudeHaiku45, .claudeFable51, .claudeFable5, .claudeOpus48, .claudeOpus47,
+             .claudeHaiku45, .claudeFable52, .claudeFable51, .claudeFable5, .claudeOpus48, .claudeOpus47,
              .claudeOpus46, .claudeSonnet46, .claudeOpus45, .claudeSonnet45:
             true
         case .custom:
@@ -36,7 +36,7 @@ struct AnthropicCatalogTests {
         let shipped = [
             "claudeOpus55", "claudeOpus5", "claudeSonnet5", "claudeHaiku45", "claudeFable51",
             "claudeFable5", "claudeOpus48", "claudeOpus47", "claudeOpus46", "claudeSonnet46",
-            "claudeOpus45", "claudeSonnet45", "claudeSonnet55", "claudeHaiku55",
+            "claudeOpus45", "claudeSonnet45", "claudeSonnet55", "claudeHaiku55", "claudeFable52",
         ]
         #expect(AnthropicModel.allStandardCases.map(\.storageKey).sorted() == shipped.sorted())
         #expect(AnthropicModel.allStandardCases.count == shipped.count)
@@ -47,7 +47,7 @@ struct AnthropicCatalogTests {
     @Test
     func `Effort levels are listed per model line`() {
         let all = Set(AnthropicEffort.allCases)
-        for preset in [AnthropicModel.claudeOpus55, .claudeSonnet55, .claudeHaiku55, .claudeOpus5, .claudeSonnet5, .claudeFable51, .claudeFable5, .claudeOpus48, .claudeOpus47] {
+        for preset in [AnthropicModel.claudeOpus55, .claudeSonnet55, .claudeHaiku55, .claudeOpus5, .claudeSonnet5, .claudeFable52, .claudeFable51, .claudeFable5, .claudeOpus48, .claudeOpus47] {
             #expect(preset.supportedEfforts == all, "\(preset.modelID) takes every level")
         }
         for preset in [AnthropicModel.claudeOpus46, .claudeSonnet46] {
@@ -61,13 +61,13 @@ struct AnthropicCatalogTests {
     }
 
     @Test
-    func `Catalog audit is clean and every preset but Sonnet 4.5 is current`() {
+    func `Catalog audit is clean and only Opus and Sonnet 4.5 are excluded`() {
         #expect(LLMCatalogAudit.violations(in: AnthropicModel.self) == [])
         #expect(LLMCatalogAudit.freeToPaidSuccessors(in: AnthropicModel.self).isEmpty)
-        #expect(AnthropicModel.verifiedOn == LLMModelInfo.day(2026, 10, 10))
-        #expect(AnthropicModel.current == AnthropicModel.allStandardCases.filter { $0 != .claudeSonnet45 })
+        #expect(AnthropicModel.verifiedOn == LLMModelInfo.day(2026, 12, 17))
+        #expect(AnthropicModel.current == AnthropicModel.allStandardCases.filter { $0 != .claudeSonnet45 && $0 != .claudeOpus45 })
         #expect(AnthropicModel.currentFreeTier.isEmpty)
-        if case .trialCredit = AnthropicModel.freeAccess {} else { Issue.record("Anthropic access is a trial credit") }
+        #expect(AnthropicModel.freeAccess == .none)
     }
 
     @Test
@@ -86,6 +86,9 @@ struct AnthropicCatalogTests {
         #expect(AnthropicModel.claudeSonnet55.info.releaseDate == LLMModelInfo.day(2026, 9, 28))
         #expect(AnthropicModel.claudeSonnet5.modelID == "claude-sonnet-5")
         #expect(AnthropicModel.claudeHaiku45.modelID == "claude-haiku-4-5")
+        #expect(AnthropicModel.claudeFable52.modelID == "claude-fable-5-2")
+        #expect(AnthropicModel.claudeFable52.info.pricing == LLMModelPricing(input: 8, output: 40))
+        #expect(AnthropicModel.claudeFable52.info.contextWindow == 1_000_000)
         #expect(AnthropicModel.claudeFable51.modelID == "claude-fable-5-1")
         #expect(AnthropicModel.claudeOpus55.modelID == "claude-opus-5-5")
         #expect(AnthropicModel.claudeOpus55.info.pricing?.inputPerMillion == 4.00)
@@ -94,13 +97,13 @@ struct AnthropicCatalogTests {
 
     @Test
     func `Sampling parameters are flagged per model line`() {
-        for preset in [AnthropicModel.claudeOpus55, .claudeSonnet55, .claudeHaiku55, .claudeOpus5, .claudeSonnet5, .claudeFable51, .claudeFable5, .claudeOpus48, .claudeOpus47] {
+        for preset in [AnthropicModel.claudeOpus55, .claudeSonnet55, .claudeHaiku55, .claudeOpus5, .claudeSonnet5, .claudeFable52, .claudeFable51, .claudeFable5, .claudeOpus48, .claudeOpus47] {
             #expect(!preset.info.supportsTemperature, "\(preset.modelID) rejects sampling parameters")
         }
         for preset in [AnthropicModel.claudeHaiku45, .claudeOpus46, .claudeSonnet46, .claudeOpus45, .claudeSonnet45] {
             #expect(preset.info.supportsTemperature, "\(preset.modelID) accepts sampling parameters")
         }
-        #expect(AnthropicModel.current(minimumGeneration: 5) == [.claudeOpus55, .claudeSonnet55, .claudeHaiku55, .claudeOpus5, .claudeSonnet5, .claudeFable51, .claudeFable5])
+        #expect(AnthropicModel.current(minimumGeneration: 5) == [.claudeOpus55, .claudeSonnet55, .claudeHaiku55, .claudeOpus5, .claudeSonnet5, .claudeFable52, .claudeFable51, .claudeFable5])
     }
 
     /// Prefill (a conversation ending on an assistant turn) is a 400 on Claude
@@ -115,21 +118,22 @@ struct AnthropicCatalogTests {
         #expect(AnthropicModel.custom("claude-x").acceptsPrefill)
     }
 
-    /// Anthropic deprecated Sonnet 4.5 on 2026-09-30 (retiring 2026-11-30) and
-    /// names Sonnet 5.5 as its replacement; nothing else has a successor.
     @Test
-    func `Sonnet 4.5 is deprecated and walks to Sonnet 5.5`() {
-        #expect(AnthropicModel.claudeSonnet45.info.lifecycle == .deprecated(shutdown: LLMModelInfo.day(2026, 11, 30)))
-        #expect(AnthropicModel.claudeSonnet45.successor == .claudeSonnet55)
-        #expect(AnthropicModel.allStandardCases.filter { $0.successor != nil } == [.claudeSonnet45])
-        #expect(AnthropicModel.claudeHaiku45.info.lifecycle == .current, "active, with retirement not sooner than 2026-10-15")
-        let november = LLMCatalogAudit.upcomingChanges(in: AnthropicModel.self, asOf: LLMModelInfo.day(2026, 11, 1))
-        #expect(november == ["claude-sonnet-4-5: shuts down on 2026-11-30"])
+    func `Sonnet and Opus 4.5 walk to their 5.5 replacements`() {
+        #expect(AnthropicModel.claudeSonnet45.info.lifecycle == .retired(LLMModelInfo.day(2026, 11, 30)))
+        #expect(AnthropicModel.claudeOpus45.info.lifecycle == .deprecated(shutdown: LLMModelInfo.day(2027, 1, 22)))
+        #expect(AnthropicModel.allStandardCases.filter { $0.successor != nil } == [.claudeOpus45, .claudeSonnet45])
+        #expect(AnthropicModel.claudeHaiku45.info.lifecycle == .current)
+        let upcoming = LLMCatalogAudit.upcomingChanges(in: AnthropicModel.self, asOf: AnthropicModel.verifiedOn)
+        #expect(upcoming == ["claude-opus-4-5: shuts down on 2027-01-22"])
 
         let defaults = LLMTestSupport.makeDefaults()
-        defaults.set("claudeSonnet45", forKey: "ai.anthropicModel")
         let configuration = AnthropicClientConfiguration(keychainAccount: "com.sophon.tests.anthropic", defaults: defaults)
-        #expect(configuration.modelStore.current == .claudeSonnet55, "a stored Sonnet 4.5 selection walks to its replacement")
+        for (old, replacement) in [(AnthropicModel.claudeSonnet45, AnthropicModel.claudeSonnet55), (.claudeOpus45, .claudeOpus55)] {
+            #expect(old.successor == replacement)
+            defaults.set(old.storageKey, forKey: "ai.anthropicModel")
+            #expect(configuration.modelStore.current == replacement)
+        }
     }
 
     @Test

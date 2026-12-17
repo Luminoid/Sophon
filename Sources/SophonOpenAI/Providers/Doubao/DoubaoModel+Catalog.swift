@@ -3,39 +3,40 @@
 //  SophonOpenAI
 //
 //  ByteDance Doubao (Volcengine Ark) catalog. Verified against
-//  docs.volcengine.com (model list, pricing, structured output, the
-//  collaboration reward plan) on 2026-10-10: the Seed 2.1 line is current and
-//  Ark names each release with a dated, hyphenated ID
-//  (`doubao-seed-2-1-pro-260915`). The undated dotted form is not documented
-//  as a Model ID on /api/v3 (the dotted names are pricing-table names and
-//  Coding/Agent Plan IDs on other base URLs), so the presets carry the dated
-//  IDs; the rolling `doubao-seed-evolving` ID is the documented exception and
-//  is not a preset. New accounts get 500K free tokens per model. Ark's
-//  collaboration reward plan (协作奖励计划: daily free token packs in exchange
-//  for the inference data of authorized endpoints) stopped issuing packs for
-//  Doubao-Seed-2.1-pro and Doubao-Seed-2.1-turbo on 2026-10-08. China-only
-//  endpoint, billed in CNY. `response_format: json_schema` is supported but
-//  marked beta by Ark.
+//  docs.volcengine.com/docs/ark (model-list, model-pricing and
+//  model-deprecation-notice) on 2026-12-17. The /api/v3 model IDs are dated
+//  and hyphenated except the rolling `doubao-seed-evolving` model. The Chat
+//  API fixes temperature at 1.0 on Seed 2.2 Turbo. Prices
+//  are CNY per million tokens for non-audio input and standard output.
 //
 
 import Foundation
 import SophonCore
 
 public extension DoubaoModel {
-    static let allStandardCases: [Self] = [.seed21Pro, .seed21Turbo, .seed21Lite]
+    static let allStandardCases: [Self] = [.seed22Turbo, .seedEvolving, .seed21Pro, .seed21Turbo, .seed21Lite]
     /// The day this catalog was last checked against the provider's pages.
-    static let verifiedOn = LLMModelInfo.day(2026, 10, 10)
+    static let verifiedOn = LLMModelInfo.day(2026, 12, 17)
     /// The Flash-class member of the line: a 1M window at a fraction of Turbo's price.
     static let recommendedDefault: Self = .seed21Lite
-    static let recommendedFallback: Self = .seed21Turbo
+    static let recommendedFallback: Self = .seed22Turbo
 
     static let freeAccess: LLMProviderFreeAccess = .newUserQuota(
-        note: "500K free tokens per model for new Volcengine Ark accounts. Ark's collaboration reward plan (daily free token packs for sharing inference data) "
-            + "stopped issuing packs for Doubao-Seed-2.1-pro and -turbo on 2026-10-08."
+        note: "500K free tokens per eligible text model for new Volcengine Ark accounts."
     )
 
     var info: LLMModelInfo {
         switch self {
+        case .seed22Turbo:
+            LLMModelInfo(
+                modelID: "doubao-seed-2-2-turbo-261215", displayName: "Doubao Seed 2.2 Turbo", storageKey: "seed22Turbo", generation: 2.2,
+                pricing: LLMModelPricing(input: 3, output: 15, currency: .cny), supportsTemperature: false, contextWindow: 1_048_576
+            )
+        case .seedEvolving:
+            LLMModelInfo(
+                modelID: "doubao-seed-evolving", displayName: "Doubao Seed Evolving", storageKey: "seedEvolving",
+                pricing: LLMModelPricing(input: 3, output: 15, currency: .cny), contextWindow: 1_048_576
+            )
         case .seed21Pro:
             LLMModelInfo(
                 modelID: "doubao-seed-2-1-pro-260915",

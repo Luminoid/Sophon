@@ -3,12 +3,16 @@
 //  SophonOpenAI
 //
 
+"openai.error.apiAccessRequired" = "Para usar la API de %@, active el pago por uso con saldo positivo o elija un plan de pago que incluya acceso a la API.";
 "openai.error.apiKeyMissing" = "La clave de API de %@ no está configurada. Agréguela en Ajustes.";
 "openai.error.contentBlocked" = "La IA no pudo procesar este contenido.";
 "openai.error.insufficientQuota" = "La cuenta de la API no tiene crédito restante. Revise la facturación con el proveedor.";
 "openai.error.invalidAPIKey" = "La clave de API de %@ no es válida. Verifique su clave en Ajustes.";
 "openai.error.invalidEndpoint" = "El endpoint de API configurado no es válido (%@).";
 "openai.error.invalidRequest" = "El proveedor rechazó la solicitud (%@).";
+"openai.error.modelActivationRequired" = "active este modelo en la consola de Ark";
+"openai.error.modelCheckAccess" = "compruebe el ID del modelo o endpoint y los permisos de su cuenta en la consola de Ark";
+"openai.error.modelEndpointRequired" = "use el ID de un endpoint autorizado (ep-…) como ID de modelo personalizado";
 "openai.error.modelRetired" = "El modelo seleccionado ya no está disponible (%@). Se cambió a un modelo alternativo. Inténtelo de nuevo.";
 "openai.error.pinnedModelRetired" = "El modelo solicitado ya no está disponible (%@). El modelo seleccionado no se cambió.";
 "openai.error.serverError" = "Error del servidor de IA (%d)";

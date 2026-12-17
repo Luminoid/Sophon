@@ -6,28 +6,17 @@
 //  ever shipped, so stored storage keys keep resolving; per-app availability is
 //  scoped by `GeminiClientConfiguration.availableModels` via `GeminiModelStore`.
 //
-//  Metadata verified against Google's models, deprecations, pricing, and
-//  changelog pages on 2026-10-10. Re-verify there before promoting a preset to
-//  `recommendedDefault`; `GeminiCatalogTests` locks the free-tier rule. Since
-//  2026-09-18 the 2.5 family is served only to projects that already used it
-//  (Google calls it "limited access", not deprecated, with no shutdown date);
-//  a new key cannot call it, so the catalog carries it as deprecated with no
-//  shutdown so `current` leaves it out and stored selections walk on. On
-//  2026-10-08 Google deprecated 3.5 Flash and 3.7 Flash with no shutdown date:
-//  requests to them are routed to 3.6 Flash and 3.8 Flash, and the pricing
-//  page no longer lists them (their recorded prices are the last published).
+//  Verified against Google AI Studio's models, deprecations, pricing and
+//  changelog pages on 2026-12-17. Hydrogen is the free Gemini 4 option.
+//  Flash 3.8 stays the default for now. Hydrogen uses more thinking by
+//  default and costs twice as much on paid keys through December 2026.
 //
-//  No successor edge leaves the free tier. Google's deprecations page names no
-//  replacement for gemini-2.5-pro (3.1 Pro is named only for the retired 2.5
-//  Pro preview IDs), so 2.5 Pro walks to 3.8 Flash, the newest free model,
-//  rather than to the paid-only 3.1 Pro; `GeminiCatalogTests` pins the empty
-//  list of free-to-paid edges.
-//
-//  Since 3.6 Flash and 3.5 Flash-Lite, Google documents `temperature`,
-//  `top_p`, and `top_k` as deprecated and ignored "for these models and all
-//  future Gemini model releases", and says supplying them in future model
-//  generations returns an HTTP 400, so those presets (3.5 Flash too, which is
-//  now served by 3.6 Flash) record `supportsTemperature: false`.
+//  Since December 1, Google serves 2.5 Flash as 3.5 Flash-Lite and 2.5 Pro
+//  as 3.8 Flash, at the replacement models' rates. Keep the aliases callable
+//  on explicit rosters and apply the replacements' sampling restrictions.
+//  Only prior 2.5 users can call 2.5 Flash-Lite, so omit it from `current`.
+//  The 3.5 and 3.7 Flash aliases route to 3.6 and 3.8 Flash respectively.
+//  Argon now routes to Carbon for existing projects and rejects new ones.
 //
 
 import Foundation
@@ -39,27 +28,28 @@ public extension GeminiModel {
         .gemini25FlashLite, .gemini25Flash, .gemini25Pro,
         .gemini3Flash, .gemini31FlashLite, .gemini31Pro,
         .gemini35FlashLite, .gemini35Flash, .gemini36Flash, .gemini37Flash, .gemini38Flash,
+        .gemini4Carbon, .gemini4Hydrogen, .gemini4Neon,
     ]
 
     /// The day this catalog was last checked against the provider's pages.
-    static let verifiedOn = LLMModelInfo.day(2026, 10, 10)
+    static let verifiedOn = LLMModelInfo.day(2026, 12, 17)
     /// Newest GA Flash model with a free tier.
     static let recommendedDefault: Self = .gemini38Flash
     /// GA Flash-Lite model with a free tier and no shutdown announced.
     static let recommendedFallback: Self = .gemini35FlashLite
 
     static let freeAccess: LLMProviderFreeAccess = .permanentTier(
-        note: "Google AI Studio keys call the 3.x Flash and Flash-Lite models with no billing account (rate-limited); "
-            + "3.1 Pro is paid-only, and the 2.5 models answer only projects that used them before 2026-09-18."
+        note: "Gemini 4 Hydrogen and the 3.x Flash and Flash-Lite models have a rate-limited free tier. "
+            + "Gemini 4 Carbon, Gemini 4 Neon and Gemini 3.1 Pro require billing."
     )
 
     private static let contextWindow = 1_048_576
 
-    private static let introductoryPricingEnd = LLMModelInfo.day(2026, 12, 31)
+    private static let flashPricing = LLMModelPricing(input: 0.75, output: 3.75, validThrough: LLMModelInfo.day(2026, 12, 31))
+    private static let flashLitePricing = LLMModelPricing(input: 0.30, output: 2.50)
 
     var info: LLMModelInfo {
         switch self {
-        // The 2.5 family: limited access since 2026-09-18 (prior users only), no shutdown date.
         case .gemini25FlashLite:
             LLMModelInfo(
                 modelID: "gemini-2.5-flash-lite", displayName: "Gemini 2.5 Flash-Lite", storageKey: "gemini25FlashLite",
@@ -70,13 +60,13 @@ public extension GeminiModel {
             LLMModelInfo(
                 modelID: "gemini-2.5-flash", displayName: "Gemini 2.5 Flash", storageKey: "gemini25Flash",
                 lifecycle: .deprecated(shutdown: nil), tier: .free, generation: 2.5, releaseDate: LLMModelInfo.day(2025, 6, 17),
-                pricing: LLMModelPricing(input: 0.30, output: 2.50), contextWindow: Self.contextWindow
+                pricing: Self.flashLitePricing, supportsTemperature: false, contextWindow: Self.contextWindow
             )
         case .gemini25Pro:
             LLMModelInfo(
                 modelID: "gemini-2.5-pro", displayName: "Gemini 2.5 Pro", storageKey: "gemini25Pro",
                 lifecycle: .deprecated(shutdown: nil), tier: .free, generation: 2.5, releaseDate: LLMModelInfo.day(2025, 6, 17),
-                pricing: LLMModelPricing(input: 1.25, output: 10.00), contextWindow: Self.contextWindow
+                pricing: Self.flashPricing, supportsTemperature: false, contextWindow: Self.contextWindow
             )
         case .gemini3Flash:
             // Deprecated with no shutdown date; Google names 3.6 Flash as the replacement.
@@ -101,10 +91,10 @@ public extension GeminiModel {
             LLMModelInfo(
                 modelID: "gemini-3.5-flash-lite", displayName: "Gemini 3.5 Flash-Lite", storageKey: "gemini35FlashLite",
                 lifecycle: .current, tier: .free, generation: 3.5, releaseDate: LLMModelInfo.day(2026, 7, 21),
-                pricing: LLMModelPricing(input: 0.30, output: 2.50), supportsTemperature: false, contextWindow: Self.contextWindow
+                pricing: Self.flashLitePricing, supportsTemperature: false, contextWindow: Self.contextWindow
             )
         case .gemini35Flash:
-            // Deprecated 2026-10-08 with no shutdown date; requests are routed to 3.6 Flash.
+            // Routed to 3.6 Flash. Google no longer publishes a separate 3.5 Flash rate, so retain its last listed rate.
             LLMModelInfo(
                 modelID: "gemini-3.5-flash", displayName: "Gemini 3.5 Flash", storageKey: "gemini35Flash",
                 lifecycle: .deprecated(shutdown: nil), tier: .free, generation: 3.5, releaseDate: LLMModelInfo.day(2026, 5, 19),
@@ -116,46 +106,51 @@ public extension GeminiModel {
             LLMModelInfo(
                 modelID: "gemini-3.6-flash", displayName: "Gemini 3.6 Flash", storageKey: "gemini36Flash",
                 lifecycle: .current, tier: .free, generation: 3.6, releaseDate: LLMModelInfo.day(2026, 7, 21),
-                pricing: LLMModelPricing(input: 0.75, output: 3.75, validThrough: Self.introductoryPricingEnd),
-                supportsTemperature: false, contextWindow: Self.contextWindow
+                pricing: Self.flashPricing, supportsTemperature: false, contextWindow: Self.contextWindow
             )
         case .gemini37Flash:
             // Deprecated 2026-10-08 with no shutdown date; requests are routed to 3.8 Flash.
             LLMModelInfo(
                 modelID: "gemini-3.7-flash", displayName: "Gemini 3.7 Flash", storageKey: "gemini37Flash",
                 lifecycle: .deprecated(shutdown: nil), tier: .free, generation: 3.7, releaseDate: LLMModelInfo.day(2026, 8, 13),
-                pricing: LLMModelPricing(input: 0.75, output: 3.75, validThrough: Self.introductoryPricingEnd),
-                supportsTemperature: false, contextWindow: Self.contextWindow
+                pricing: Self.flashPricing, supportsTemperature: false, contextWindow: Self.contextWindow
             )
         case .gemini38Flash:
             LLMModelInfo(
                 modelID: "gemini-3.8-flash", displayName: "Gemini 3.8 Flash", storageKey: "gemini38Flash",
                 lifecycle: .current, tier: .free, generation: 3.8, releaseDate: LLMModelInfo.day(2026, 9, 2),
-                pricing: LLMModelPricing(input: 0.75, output: 3.75, validThrough: Self.introductoryPricingEnd),
-                supportsTemperature: false, contextWindow: Self.contextWindow
+                pricing: Self.flashPricing, supportsTemperature: false, contextWindow: Self.contextWindow
+            )
+        case .gemini4Carbon:
+            LLMModelInfo(
+                modelID: "gemini-4-carbon", displayName: "Gemini 4 Carbon", storageKey: "gemini4Carbon",
+                tier: .paid, generation: 4.0, releaseDate: LLMModelInfo.day(2026, 11, 10),
+                pricing: LLMModelPricing(input: 4.00, output: 20.00), supportsTemperature: false, contextWindow: Self.contextWindow
+            )
+        case .gemini4Hydrogen:
+            LLMModelInfo(
+                modelID: "gemini-4-hydrogen", displayName: "Gemini 4 Hydrogen", storageKey: "gemini4Hydrogen",
+                tier: .free, generation: 4.0, releaseDate: LLMModelInfo.day(2026, 11, 12),
+                pricing: LLMModelPricing(input: 1.50, output: 7.50), supportsTemperature: false, contextWindow: Self.contextWindow
+            )
+        case .gemini4Neon:
+            LLMModelInfo(
+                modelID: "gemini-4-neon", displayName: "Gemini 4 Neon", storageKey: "gemini4Neon",
+                tier: .paid, generation: 4.0, releaseDate: LLMModelInfo.day(2026, 11, 18),
+                pricing: LLMModelPricing(input: 3.00, output: 15.00), supportsTemperature: false, contextWindow: Self.contextWindow
             )
         case let .custom(id):
             LLMModelInfo.custom(Self.requestID(forCustom: id))
         }
     }
 
-    /// Google's documented replacement for a deprecated preset, or the closest
-    /// same-tier upgrade where Google names none. The 2.5 family answers only
-    /// projects that used it before 2026-09-18 (no shutdown date, no named
-    /// replacement), so each walks to the closest current free model; 3 Flash
-    /// Preview is deprecated with 3.6 Flash as its documented replacement; 3.1
-    /// Flash-Lite shuts down 2027-05-07 with 3.5 Flash-Lite as its documented
-    /// replacement; 3.5 Flash and 3.7 Flash (deprecated 2026-10-08) walk to
-    /// the models Google routes them to, 3.6 Flash and 3.8 Flash. No edge
-    /// leaves the free tier. Live GA presets deliberately carry no successor:
-    /// an edge is added only when Google deprecates a preset or an app prunes
-    /// it. `GeminiModelStore` walks this chain when a stored model is outside
-    /// the app's catalog, so existing users land on the closest successor, not
-    /// the fallback.
+    /// Follow Google's routing for aliases, and preserve the free tier for
+    /// stored selections. 2.5 Flash-Lite walks through 3.1 Flash-Lite on
+    /// rosters that still offer it.
     var successor: Self? {
         switch self {
         case .gemini25FlashLite: .gemini31FlashLite
-        case .gemini25Flash: .gemini36Flash
+        case .gemini25Flash: .gemini35FlashLite
         case .gemini25Pro: .gemini38Flash
         case .gemini3Flash: .gemini36Flash
         case .gemini31FlashLite: .gemini35FlashLite

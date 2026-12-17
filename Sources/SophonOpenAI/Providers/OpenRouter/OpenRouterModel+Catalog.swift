@@ -3,7 +3,7 @@
 //  SophonOpenAI
 //
 //  OpenRouter catalog. Verified against openrouter.ai and its public
-//  `GET /api/v1/models` listing on 2026-10-10: models whose ID ends in
+//  `GET /api/v1/models` listing on 2026-12-17: models whose ID ends in
 //  `:free` cost nothing (20 RPM, 50 RPD, 1,000 RPD after a $10 lifetime credit
 //  purchase), and `openrouter/free` routes each request to one of them. The
 //  free roster rotates monthly (Ling 3.0 Flash VL left it before the
@@ -20,10 +20,11 @@ import Foundation
 import SophonCore
 
 public extension OpenRouterModel {
-    static let allStandardCases: [Self] = [.auto, .freeRouter, .nemotron35LightningFree, .nexN25ProFree, .qwen38Free]
+    static let allStandardCases: [Self] = [.auto, .freeRouter, .nemotron35LightningFree, .nemotron35SuperVLFree, .glm53Free, .nexN25ProFree, .qwen38Free]
     /// The day this catalog was last checked against the provider's pages.
-    static let verifiedOn = LLMModelInfo.day(2026, 10, 10)
-    static let recommendedDefault: Self = .nemotron35LightningFree
+    static let verifiedOn = LLMModelInfo.day(2026, 12, 17)
+    /// Super VL lists both image input and response_format. Lightning lists neither.
+    static let recommendedDefault: Self = .nemotron35SuperVLFree
     static let recommendedFallback: Self = .auto
 
     static let freeAccess: LLMProviderFreeAccess = .permanentTier(
@@ -48,6 +49,16 @@ public extension OpenRouterModel {
                 tier: .free,
                 supportsImageInput: false,
                 contextWindow: 1_000_000
+            )
+        case .nemotron35SuperVLFree:
+            LLMModelInfo(
+                modelID: "nvidia/nemotron-3.5-super-vl:free", displayName: "Nemotron 3.5 Super VL", storageKey: "nemotron35SuperVLFree",
+                tier: .free, contextWindow: 1_000_000
+            )
+        case .glm53Free:
+            LLMModelInfo(
+                modelID: "z-ai/glm-5.3:free", displayName: "GLM-5.3", storageKey: "glm53Free",
+                tier: .free, supportsImageInput: false, contextWindow: 1_048_576
             )
         case .nexN25ProFree:
             // Gone from the listing by 2026-09-28; OpenRouter posts no date for a roster change.

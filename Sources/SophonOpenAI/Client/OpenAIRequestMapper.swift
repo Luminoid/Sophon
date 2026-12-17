@@ -26,7 +26,10 @@ enum OpenAIRequestMapper {
     static func body(for plan: OpenAIRequestPlan) throws -> OpenAIRequestBody {
         var undecodableDocuments = 0
         let messages = try messagesForStructuredMode(plan)
-            .map { LLMMessage(parts: wireParts(of: $0, undecodableDocuments: &undecodableDocuments), role: $0.role) }
+            .map { message in
+                if message.role == .assistant, !message.parts.contains(where: \.isMedia) { return message }
+                return LLMMessage(parts: wireParts(of: message, undecodableDocuments: &undecodableDocuments), role: message.role)
+            }
             .filter { !$0.parts.isEmpty }
         if undecodableDocuments > 0 {
             SophonLog.warning(
@@ -69,10 +72,10 @@ enum OpenAIRequestMapper {
     /// reject it otherwise), so an instruction is appended when it is missing.
     private static func messagesForStructuredMode(_ plan: OpenAIRequestPlan) throws -> [LLMMessage] {
         guard let schema = plan.schema else {
-            guard plan.expectsJSON, !mentionsJSON(plan) else { return plan.messages }
+            guard plan.expectsJSON, plan.usesPromptOnlyJSON || !mentionsJSON(plan) else { return plan.messages }
             return appending("\n\n\(LLMMessage.jsonOnlyInstruction)", to: plan.messages)
         }
-        guard plan.endpoint.structuredOutputMode == .jsonObject else {
+        guard plan.endpoint.structuredOutputMode == .jsonObject || plan.usesPromptOnlyJSON else {
             return plan.messages
         }
         // The schema is the only constraint on the model in this mode, so a
@@ -117,12 +120,13 @@ enum OpenAIRequestMapper {
         OpenAIChatRequest(
             model: plan.modelID,
             messages: messages.map { message in
-                OpenAIChatMessage(role: chatRole(message.role), parts: message.parts.map(chatPart))
+                OpenAIChatMessage(role: chatRole(message.role), parts: message.parts.map(chatPart), continuation: message.continuation(for: plan.continuationOwner))
             },
-            temperature: plan.temperature,
+            temperature: plan.chatTemperature,
             maxTokens: plan.endpoint.maxTokensField == .maxTokens ? plan.maxOutputTokens : nil,
             maxCompletionTokens: plan.endpoint.maxTokensField == .maxCompletionTokens ? plan.maxOutputTokens : nil,
-            responseFormat: responseFormat(plan)
+            responseFormat: responseFormat(plan),
+            enableThinking: plan.enableThinking
         )
     }
 
@@ -148,6 +152,7 @@ enum OpenAIRequestMapper {
     }
 
     private static func responseFormat(_ plan: OpenAIRequestPlan) -> OpenAIResponseFormat? {
+        guard !plan.usesPromptOnlyJSON else { return nil }
         guard let schema = plan.schema else { return plan.expectsJSON ? .jsonObject : nil }
         switch plan.endpoint.structuredOutputMode {
         case .jsonSchema: return .jsonSchema(schema.encoded(as: .jsonSchema))

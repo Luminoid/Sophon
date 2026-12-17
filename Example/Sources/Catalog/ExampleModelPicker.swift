@@ -80,7 +80,7 @@ final class ExampleModelPicker {
             if state.isAvailable {
                 ready.append(makeProviderMenu(provider, state: state, isSelected: provider.title == selectedTitle))
             } else {
-                notReady.append(UIAction(title: provider.title, subtitle: state.setupNeed, image: UIImage(systemName: "key")) { [weak self] _ in
+                notReady.append(UIAction(title: provider.taggedTitle, subtitle: state.setupNeed, image: UIImage(systemName: "key")) { [weak self] _ in
                     self?.openSettings(for: provider)
                 })
             }
@@ -105,7 +105,7 @@ final class ExampleModelPicker {
             self?.openSettings(for: provider)
         }
         return UIMenu(
-            title: provider.title,
+            title: provider.taggedTitle,
             subtitle: state.modelName,
             image: isSelected ? UIImage(systemName: "checkmark") : nil,
             children: models + [UIMenu(options: .displayInline, children: [settings])]
@@ -121,15 +121,16 @@ final class ExampleModelPicker {
         var actions = provider.modelOptions().map { option in
             UIAction(title: option.title, subtitle: option.subtitle, state: option.isSelected ? .on : .off) { _ in
                 option.select()
-                ExampleLog.info("\(provider.title): model \(option.title) selected")
+                ExampleLog.info("\(provider.title): model \(provider.logModelID) selected")
                 ExampleProviders.providerDidChange(provider)
                 onChange()
             }
         }
-        actions.append(UIAction(title: "Custom…", state: provider.isCustomModelSelected() ? .on : .off) { [weak presenter] _ in
+        let unlisted = !actions.contains { $0.state == .on }
+        actions.append(UIAction(title: "Custom…", state: unlisted ? .on : .off) { [weak presenter] _ in
             let alert = makeCustomModelAlert(for: provider) { id in
-                provider.selectCustomModel(id)
-                ExampleLog.info("\(provider.title): custom model \(id) selected")
+                guard provider.selectCustomModel(id) else { return }
+                ExampleLog.info("\(provider.title): model \(provider.logModelID) selected manually")
                 ExampleProviders.providerDidChange(provider)
                 onChange()
             }
@@ -141,22 +142,28 @@ final class ExampleModelPicker {
     /// The custom-model prompt. A model ID is case-sensitive and often
     /// carries dashes and dots, so the field leaves what is typed alone.
     private static func makeCustomModelAlert(for provider: ExampleProviderDescriptor, onUse: @escaping (String) -> Void) -> UIAlertController {
-        let alert = UIAlertController(title: "Custom Model", message: "Enter a \(provider.title) model ID.", preferredStyle: .alert)
-        alert.addTextField { [provider] field in
-            field.placeholder = provider.client.currentModelID
+        let alert = UIAlertController(title: "Custom Model", message: "Enter a \(provider.title) model ID. API keys belong in Settings.", preferredStyle: .alert)
+        let use = UIAlertAction(title: "Use", style: .default) { [weak alert] _ in
+            let id = (alert?.textFields?.first?.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            onUse(id)
+        }
+        use.isEnabled = false
+        alert.addTextField { [use] field in
+            let current = provider.client.currentModelID
+            field.placeholder = provider.canSelectCustomModel(current) ? current : "Model ID"
             field.autocapitalizationType = .none
             field.autocorrectionType = .no
             field.spellCheckingType = .no
             field.smartDashesType = .no
             field.smartQuotesType = .no
             field.keyboardType = .asciiCapable
+            field.addAction(UIAction { [weak field, weak use] _ in
+                let id = (field?.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                use?.isEnabled = provider.canSelectCustomModel(id)
+            }, for: .editingChanged)
         }
         alert.addAction(UIAlertAction(title: "Cancel", style: .cancel))
-        alert.addAction(UIAlertAction(title: "Use", style: .default) { [weak alert] _ in
-            let id = (alert?.textFields?.first?.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !id.isEmpty else { return }
-            onUse(id)
-        })
+        alert.addAction(use)
         return alert
     }
 }

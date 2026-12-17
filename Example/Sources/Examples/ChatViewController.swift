@@ -4,9 +4,9 @@
 //
 //  Multi-turn plain-text conversation through the cross-provider `LLMClient`:
 //  a system message and the role-tagged LLMMessage history in, model reply out
-//  via generateText. The provider and model come from the shared picker; the
-//  history is provider-neutral, so a switch mid-conversation just continues
-//  it. A menu of test messages, each with a catch, sends the same probe to
+//  via generateReply. The provider and model come from the shared picker; the
+//  transcript stays on screen, but each provider, region or key change starts
+//  fresh history. A menu of test messages, each with a catch, sends a probe to
 //  whatever is in use.
 //
 
@@ -20,6 +20,8 @@ final class ChatViewController: ExampleGenerationPageViewController {
     /// resends the history, so without a cap a long chat makes each request
     /// larger than the last. Even, so the history keeps opening with a user turn.
     private static let maxHistoryMessages = 40
+    /// Includes retries and backoff for one chat turn.
+    private static let turnTimeout: Duration = .seconds(60)
     /// The most lines the transcript keeps; the oldest drop off first.
     private static let maxTranscriptLines = 120
     /// Sent ahead of the history on every turn. Each client puts it where its
@@ -34,13 +36,16 @@ final class ChatViewController: ExampleGenerationPageViewController {
         let isError: Bool
     }
 
-    /// The user and assistant turns, oldest first. The system message is not
-    /// part of it: it goes out ahead of whatever the history holds.
+    /// Completed user and assistant pairs, oldest first. A failed or cancelled
+    /// send never displaces the oldest pair.
     private var contents: [LLMMessage] = []
+    /// The registry's selection key includes the region. A model change
+    /// (including automatic fallback) keeps the same destination.
+    private var historyProviderTitle: String?
     private var transcript: [TranscriptLine] = []
     private var sendTask: Task<Void, Never>?
-    /// True from send() until its task lands a reply or an error, or until the turn is cancelled.
-    private var isSending = false
+    /// Only typed messages are offered for another try after an interruption.
+    private var pendingTypedMessage: String?
     /// The remaining turns of a running test message; the next goes out when a
     /// reply lands. A typed message, an error, a provider or model switch, or
     /// Reset drops them.
@@ -88,6 +93,7 @@ final class ChatViewController: ExampleGenerationPageViewController {
     override func viewDidLoad() {
         super.viewDidLoad()
 
+        NotificationCenter.default.addObserver(self, selector: #selector(keyDidChange), name: ExampleProviders.keyDidChangeNotification, object: nil)
         addModelPickerSection()
 
         addSectionHeader("Transcript")
@@ -100,10 +106,9 @@ final class ChatViewController: ExampleGenerationPageViewController {
             ExampleControls.makeSecondaryButton("Reset") { [weak self] in self?.reset() },
         ]))
         addFootnote(
-            "Every request opens with a system message (\"\(Self.systemInstruction)\"), followed by the history: "
-                + "each turn appends a role-tagged LLMMessage (user or assistant) and resends all of it, so the model sees the whole conversation. "
-                + "The history keeps the last \(Self.maxHistoryMessages) messages and drops the oldest pair beyond that; the transcript keeps its last \(Self.maxTranscriptLines) lines. "
-                + "Switch provider or model above at any point; the history carries over."
+            "Each request sends the system message (\"\(Self.systemInstruction)\") and up to \(Self.maxHistoryMessages) recent messages. "
+                + "Changing models keeps the conversation. Changing the provider, region or API key starts a new chat. "
+                + "Earlier messages stay visible in the last \(Self.maxTranscriptLines) lines of the transcript."
         )
 
         addSectionHeader("Test Messages")
@@ -124,7 +129,7 @@ final class ChatViewController: ExampleGenerationPageViewController {
         let message = (messageField.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         // Nothing goes out for an empty field or a provider that is not set
         // up, so a running test message keeps its remaining turns.
-        guard !message.isEmpty, let provider = readyProvider() else { return }
+        guard !message.isEmpty, let provider = readyChatProvider() else { return }
         // A typed message interrupts a running test message.
         queuedMessages = []
         send(message, to: provider, isTyped: true)
@@ -132,7 +137,7 @@ final class ChatViewController: ExampleGenerationPageViewController {
     }
 
     private func run(_ template: ExampleChatTemplate) {
-        guard let first = template.messages.first, let provider = readyProvider() else { return }
+        guard let first = template.messages.first, let provider = readyChatProvider() else { return }
         cancelInFlightTurnIfAny()
         ExampleLog.info("Chat: sending the \"\(template.title)\" test message (\(template.messages.count) turns)")
         appendTranscript("(Test: \(template.title) · \(template.catchNote) · a careful reply: \(template.expected))")
@@ -140,72 +145,110 @@ final class ChatViewController: ExampleGenerationPageViewController {
         send(first, to: provider)
     }
 
-    /// Appends the turn and asks `provider`, which the caller has found ready.
+    /// Asks `provider`, which the caller has found ready.
     /// - Parameter isTyped: The message came from the field, which gets it back if the turn fails.
     private func send(_ message: String, to provider: ExampleProviderDescriptor, isTyped: Bool = false) {
         cancelInFlightTurnIfAny()
-        isSending = true
+        pendingTypedMessage = isTyped ? message : nil
         setBusy(true, on: sendButton)
-        contents.append(LLMMessage(parts: [.text(message)], role: .user))
-        trimHistory()
+        let userTurn = LLMMessage(parts: [.text(message)], role: .user)
         appendTranscript("You: \(message)")
         // Capture the history by value, and hold self weakly across the await so
         // a popped screen deallocates (deinit cancels) instead of riding out the
         // request. A cancelled task must not touch state afterwards: Reset or a
         // newer send owns the transcript and button by then.
-        let history = [LLMMessage(parts: [.text(Self.systemInstruction)], role: .system)] + contents
+        let system = LLMMessage(parts: [.text(Self.systemInstruction)], role: .system)
+        let history = [system] + Array(contents.suffix(Self.maxHistoryMessages - 2)) + [userTurn]
         let started = ContinuousClock.now
-        ExampleLog.info("Chat: sending a \(contents.count)-message history to \(provider.title) (\(provider.client.currentModelID))")
+        ExampleLog.info("Chat: sending a \(history.count - 1)-message history to \(provider.title) (\(provider.logModelID))")
         sendTask = Task { [weak self] in
             do {
-                // The short form: the default temperature, and the retry policy the configuration names.
-                let reply = try await provider.client.generateText(label: "exampleChat", contents: history)
+                try Task.checkCancellation()
+                let turn = try await Self.requestReply(from: provider.client, history: history)
+                let reply = turn.parts.compactMap(\.text).joined()
                 guard let self, !Task.isCancelled else { return }
-                // The model ID is read after the call: a retired model falls back to another one within it.
-                ExampleLog.info("Chat: \(provider.title) (\(provider.client.currentModelID)) replied in \(ExampleLog.elapsed(since: started)), \(reply.count) characters")
-                contents.append(LLMMessage(parts: [.text(reply)], role: .assistant))
+                // A fallback or another window can change currentModelID during
+                // the request. Sophon's retry summary identifies the attempt.
+                ExampleLog.info("Chat: \(provider.title) replied in \(ExampleLog.elapsed(since: started)), \(reply.count) characters")
+                contents.append(userTurn)
+                contents.append(turn)
+                trimHistory()
                 finishSend()
                 reloadModelPicker()
                 appendTranscript("\(provider.title): \(reply)", announce: true)
                 sendQueuedMessageIfAny()
             } catch {
                 guard let self, !Task.isCancelled else { return }
-                // Drop the failed turn so a retry does not double-send it.
-                if !contents.isEmpty { contents.removeLast() }
                 queuedMessages = []
-                finishSend()
+                finishSend(restoreDraft: true)
                 reloadModelPicker()
-                // A cancellation is the caller's doing, never a failure to show.
-                guard !(error is CancellationError) else { return }
-                ExampleLog.error("Chat: \(provider.title) (\(provider.client.currentModelID)) failed", error: error)
-                appendTranscript("Error (turn discarded): \(describe(error, from: provider))", isError: true, announce: true)
-                // The field gets a typed message back for another try, unless the next one is already in it.
-                if isTyped, !messageField.hasText {
-                    messageField.text = message
+                // A transport cancellation can arrive without this task being cancelled.
+                if error is CancellationError {
+                    appendTranscript("(Message cancelled and dropped from the history.)", announce: true)
+                    return
                 }
+                ExampleLog.error("Chat: \(provider.title) failed", error: error)
+                appendTranscript("Error (turn discarded): \(describe(error, from: provider))", isError: true, announce: true)
             }
         }
     }
 
+    /// One transient retry and a shared deadline for this page only. Cancelling
+    /// the turn interrupts both the provider call and the deadline timer.
+    private static func requestReply(from client: any LLMClient, history: [LLMMessage]) async throws -> LLMMessage {
+        let deadline = ContinuousClock.now.advanced(by: turnTimeout)
+        return try await withThrowingTaskGroup(of: LLMMessage.self) { group in
+            group.addTask {
+                try Task.checkCancellation()
+                return try await client.generateReply(label: "exampleChat", contents: history, retryPolicy: LLMRetryPolicy(maxAttempts: 2))
+            }
+            group.addTask {
+                try await Task.sleep(until: deadline, clock: .continuous)
+                throw URLError(.timedOut)
+            }
+            defer { group.cancelAll() }
+            guard let reply = try await group.next() else { throw CancellationError() }
+            return reply
+        }
+    }
+
+    /// Recheck the destination before accepting a new turn, even if a
+    /// selection changed before the page received its notification.
+    private func readyChatProvider() -> ExampleProviderDescriptor? {
+        guard let provider = readyProvider() else { return nil }
+        if historyProviderTitle != provider.title { startChat(with: provider.title) }
+        return provider
+    }
+
+    private func startChat(with providerTitle: String) {
+        let hadConversation = historyProviderTitle != nil
+        historyProviderTitle = providerTitle
+        guard hadConversation else { return }
+        queuedMessages = []
+        cancelInFlightTurnIfAny()
+        contents = []
+        appendTranscript("(New chat with \(providerTitle). Earlier messages won’t be sent.)", announce: true)
+    }
+
+    @objc private func keyDidChange(_ notification: Notification) {
+        guard let title = notification.object as? String, historyProviderTitle == title else { return }
+        startChat(with: title)
+    }
+
     private func sendQueuedMessageIfAny() {
         guard !queuedMessages.isEmpty else { return }
-        guard let provider = readyProvider() else {
+        guard let provider = readyProvider(), provider.title == historyProviderTitle else {
             queuedMessages = []
             return
         }
         send(queuedMessages.removeFirst(), to: provider)
     }
 
-    /// The in-flight turn's reply is never coming; drop the turn so the history
-    /// keeps alternating user and assistant. Safe to call twice in a row: the
-    /// first call clears `isSending`, so the second finds nothing in flight
-    /// and leaves the history alone.
+    /// Only the owner of the current task can restore its draft or update the UI.
     private func cancelInFlightTurnIfAny() {
-        guard isSending else { return }
-        sendTask?.cancel()
-        sendTask = nil
-        finishSend()
-        if !contents.isEmpty { contents.removeLast() }
+        guard let sendTask else { return }
+        sendTask.cancel()
+        finishSend(restoreDraft: true)
         ExampleLog.info("Chat: cancelled the in-flight turn and dropped it from the history")
         appendTranscript("(Previous message cancelled and dropped from the history.)")
     }
@@ -216,9 +259,9 @@ final class ChatViewController: ExampleGenerationPageViewController {
 
     private func reset() {
         sendTask?.cancel()
-        sendTask = nil
         finishSend()
         contents = []
+        historyProviderTitle = nil
         queuedMessages = []
         transcript = []
         renderTranscript()
@@ -228,6 +271,12 @@ final class ChatViewController: ExampleGenerationPageViewController {
     // MARK: - UI Updates
 
     override func providerDidChange() {
+        guard let historyProviderTitle else { return }
+        let provider = ExampleProviders.selected
+        guard historyProviderTitle == provider.title else {
+            startChat(with: provider.title)
+            return
+        }
         // The remaining turns of a test message would go to the new choice,
         // and a test that changes provider halfway compares nothing.
         if !queuedMessages.isEmpty {
@@ -236,16 +285,19 @@ final class ChatViewController: ExampleGenerationPageViewController {
         }
         // Nothing to carry over yet; the picker already shows the new choice.
         guard !contents.isEmpty else { return }
-        let provider = ExampleProviders.selected
-        appendTranscript("(Now talking to \(provider.title) · \(provider.client.currentModelID); the history carries over.)")
+        appendTranscript("(Next message goes to \(provider.title) · \(provider.client.currentModelID) with this chat’s history.)")
     }
 
     override func showSetupHint(_ hint: String) {
         appendTranscript(hint, announce: true)
     }
 
-    private func finishSend() {
-        isSending = false
+    private func finishSend(restoreDraft: Bool = false) {
+        sendTask = nil
+        if restoreDraft, let pendingTypedMessage, !messageField.hasText {
+            messageField.text = pendingTypedMessage
+        }
+        pendingTypedMessage = nil
         setBusy(false, on: sendButton)
     }
 

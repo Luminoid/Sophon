@@ -63,8 +63,9 @@ struct OpenAIResponseTests {
     }
 
     @Test
-    func `Array content parts are joined`() throws {
-        let body = Data(#"{"choices":[{"message":{"content":[{"type":"text","text":"hel"},{"type":"text","text":"lo"}]},"finish_reason":"stop"}]}"#.utf8)
+    func `Only visible array content parts are joined`() throws {
+        let parts = #"[{"type":"text","text":"he"},{"type":"thinking","text":"private"},{"text":"l"},{"type":"output_text","text":"lo"}]"#
+        let body = Data(#"{"choices":[{"message":{"content":\#(parts)},"finish_reason":"stop"}]}"#.utf8)
         let text = try makeGroq().extractPlainTextResponse(data: body, httpResponse: LLMTestSupport.makeHTTPResponse(status: 200))
         #expect(text == "hello")
     }
@@ -87,7 +88,7 @@ struct OpenAIResponseTests {
     }
 
     @Test
-    func `A refusal writes its text only in a private debug line, on both wires`() {
+    func `Both wire formats keep refusal text private at debug`() {
         let ok = LLMTestSupport.makeHTTPResponse(status: 200)
         let chat = Data(#"{"choices":[{"message":{"content":null,"refusal":"Not for Dana"},"finish_reason":"stop"}]}"#.utf8)
         let responses = Data(#"{"status":"completed","output":[{"type":"message","content":[{"type":"refusal","refusal":"Not for Dana"}]}]}"#.utf8)
@@ -101,14 +102,47 @@ struct OpenAIResponseTests {
         }
         for (recorder, provider) in [(chatRecorder, "Groq"), (responsesRecorder, "OpenAI")] {
             #expect(recorder.messages(at: .warning) == ["\(provider) refused the request"])
-            #expect(recorder.messages(at: .debug) == ["\(provider) refusal text"])
             #expect(recorder.entries(at: .debug).map(\.privateDetail) == ["Not for Dana"])
-            #expect(!recorder.contains("Dana"), "the refusal is model output: never in a public message")
-            #expect(recorder.entries.filter { $0.privateDetail?.contains("Dana") == true }.map(\.level) == [.debug])
+            #expect(recorder.entries(at: .warning).first?.privateDetail == nil)
+            #expect(!recorder.contains("Dana"))
+        }
+    }
+
+    @Test
+    func `Partial output diagnostics include only visible text on both wire formats`() {
+        let ok = LLMTestSupport.makeHTTPResponse(status: 200)
+        let parts = #"[{"type":"reasoning","text":"hidden part"},{"type":"image","text":"hidden image"},{"type":"text","text":"visible fragment"}]"#
+        let chat = Data(#"{"choices":[{"message":{"reasoning_content":"hidden continuation","content":\#(parts)},"finish_reason":"length"}]}"#.utf8)
+        let chatRecorder = LLMLogRecorder()
+        _ = caught(recording: chatRecorder) { _ = try makeGroq().extractPlainTextResponse(data: chat, httpResponse: ok) }
+        let output = #"[{"type":"reasoning","content":[{"type":"output_text","text":"hidden reasoning"}]},{"type":"message","content":[{"type":"output_text","text":"visible fragment"}]}]"#
+        let responses = Data(#"{"status":"cancelled","output":\#(output)}"#.utf8)
+        let responsesRecorder = LLMLogRecorder()
+        _ = caught(recording: responsesRecorder) { _ = try makeOpenAI().extractPlainTextResponse(data: responses, httpResponse: ok) }
+        for recorder in [chatRecorder, responsesRecorder] {
+            #expect(!recorder.containsAnywhere("hidden"))
+            #expect(!recorder.contains("visible fragment"))
+            #expect(recorder.entries(at: .debug).map(\.privateDetail) == ["visible fragment"])
+            #expect(recorder.entries(at: .warning).first?.privateDetail == nil)
         }
     }
 
     // MARK: - Responses API
+
+    @Test
+    func `An embedded Responses API failure logs the provider message privately without the envelope`() {
+        let recorder = LLMLogRecorder()
+        let body = Data(#"{"status":"failed","error":{"code":"server_error","message":"Gateway overloaded"},"input":"hidden input"}"#.utf8)
+        let result = caught(recording: recorder) {
+            _ = try makeOpenAI().extractPlainTextResponse(data: body, httpResponse: LLMTestSupport.makeHTTPResponse(status: 200))
+        }
+        if case .invalidResponse(.unexpectedFinish)? = result {} else {
+            Issue.record("Expected invalidResponse(.unexpectedFinish)")
+        }
+        #expect(!recorder.containsAnywhere("hidden input"))
+        #expect(!recorder.contains("Gateway overloaded"))
+        #expect(recorder.entries(at: .debug).map(\.privateDetail) == ["Gateway overloaded"])
+    }
 
     @Test
     func `Responses API output_text and refusal items are recognized`() throws {

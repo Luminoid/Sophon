@@ -3,8 +3,8 @@
 //  SophonOpenAI
 //
 //  Groq catalog. Verified against console.groq.com/docs (models, rate
-//  limits, deprecations) on 2026-10-10: the two gpt-oss production models are
-//  on the free plan (gpt-oss-120b at 30 RPM, 1K RPD, 200K TPD). The Llama
+//  limits, deprecations) on 2026-12-17: the two gpt-oss production models are
+//  on the free plan (gpt-oss-120b at 10 RPM, 100 RPD, 200K TPD). The Llama
 //  pair was shut down for free and developer keys on 2026-08-16 (enterprise
 //  contracts excepted) and stays only so stored selections walk to gpt-oss;
 //  the models page still lists it, marked Enterprise / Contact Sales, which a
@@ -19,12 +19,12 @@ import SophonCore
 public extension GroqModel {
     static let allStandardCases: [Self] = [.gptOSS120B, .gptOSS20B, .llama3370BVersatile, .llama318BInstant]
     /// The day this catalog was last checked against the provider's pages.
-    static let verifiedOn = LLMModelInfo.day(2026, 10, 10)
+    static let verifiedOn = LLMModelInfo.day(2026, 12, 17)
     static let recommendedDefault: Self = .gptOSS120B
     static let recommendedFallback: Self = .gptOSS20B
 
     static let freeAccess: LLMProviderFreeAccess = .permanentTier(
-        note: "Free plan on every production model (for example gpt-oss-120b at 30 requests and 8K tokens per minute, 1K requests and 200K tokens per day); "
+        note: "Free plan on every production model (for example gpt-oss-120b at 10 requests and 8K tokens per minute, 100 requests and 200K tokens per day); "
             + "a payment method is needed only to upgrade to the Developer tier."
     )
 
@@ -37,12 +37,12 @@ public extension GroqModel {
         case .gptOSS120B:
             LLMModelInfo(
                 modelID: "openai/gpt-oss-120b", displayName: "GPT-OSS 120B", storageKey: "gptOSS120B", tier: .free,
-                pricing: LLMModelPricing(input: 0.15, output: 0.60), supportsImageInput: false, contextWindow: Self.contextWindow
+                pricing: LLMModelPricing(input: 0.33, output: 0.71), supportsImageInput: false, contextWindow: Self.contextWindow
             )
         case .gptOSS20B:
             LLMModelInfo(
                 modelID: "openai/gpt-oss-20b", displayName: "GPT-OSS 20B", storageKey: "gptOSS20B", tier: .free,
-                pricing: LLMModelPricing(input: 0.075, output: 0.30), supportsImageInput: false, contextWindow: Self.contextWindow
+                pricing: LLMModelPricing(input: 0.17, output: 0.36), supportsImageInput: false, contextWindow: Self.contextWindow
             )
         case .llama3370BVersatile:
             LLMModelInfo(

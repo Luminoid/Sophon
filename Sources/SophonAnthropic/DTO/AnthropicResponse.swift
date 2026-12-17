@@ -54,8 +54,6 @@ struct AnthropicResponseBlock: Decodable {
 
 struct AnthropicStopDetails: Decodable {
     let category: String?
-    /// Why the safeguard declined, in the API's words (log-only, private).
-    let explanation: String?
 }
 
 /// The part of a Messages response the log lines read: the token counts.

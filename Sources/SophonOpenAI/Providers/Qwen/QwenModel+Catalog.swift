@@ -5,10 +5,10 @@
 //  Alibaba Model Studio (Qwen) catalog. Verified against the international
 //  site (alibabacloud.com/help/en/model-studio: model pricing, text generation
 //  models, regions and endpoints, notices) and help.aliyun.com/zh/model-studio
-//  on 2026-10-10. The China site (dashscope.aliyuncs.com, Beijing region) and
+//  on 2026-12-17. The China site (dashscope.aliyuncs.com, Beijing region) and
 //  the international site (dashscope-intl.aliyuncs.com, Singapore region) are
-//  separate accounts and keys; both grant new users 1M free tokens per model
-//  for 90 days, in those regions only. Prices are the international site's
+//  separate accounts and keys. Both grant a 90-day quota for eligible models
+//  in those regions only. Prices are the international site's
 //  base tier in USD, the default endpoint's currency; the China site bills
 //  its own CNY rates. Larger prompts bill in higher tiers (qwen3.7-flash's
 //  base tier ends at 32K tokens, the others' at 256K or 1M).
@@ -16,14 +16,10 @@
 //  The `qwen-plus` and `qwen-flash` aliases pin 2025 snapshots (text-only)
 //  rather than tracking the 3.x releases, so they carry no generation and a
 //  roster built with `current(minimumGeneration:)` leaves them out.
-//  `qwen-turbo` was retired on 2026-10-10 (Alibaba's notice points to the
-//  Qwen3.6/3.7 series). Alibaba's text generation model list now files
-//  qwen3.7-max, qwen3.5-plus, qwen3.5-flash, qwen-plus, and qwen-flash under
-//  "legacy, no longer recommended" with no shutdown date, so they stay current
-//  here. `json_schema` is accepted by the 3.7 and 3.8 series only, so the
-//  endpoint stays on JSON mode (`json_object`) with the schema in the prompt,
-//  which every model honors. Context windows (1M across the listed models)
-//  were checked against the model list on both sites on 2026-09-28.
+//  Alibaba's model-depreciation page announces shutdowns for both aliases
+//  and the 3.5 presets. Legacy models with no shutdown notice stay current.
+//  The endpoint stays on JSON mode (`json_object`) with the schema in the
+//  prompt because support for strict schemas varies by model.
 //
 //  The DashScope hosts both endpoints use get no new features after
 //  2026-09-30; Alibaba recommends per-workspace hosts
@@ -36,26 +32,33 @@ import SophonCore
 
 public extension QwenModel {
     static let allStandardCases: [Self] = [
-        .qwen38Max, .qwen37Max, .qwen37Plus, .qwen35Plus, .qwenPlus,
+        .qwen4Max, .qwen4_35BA3B, .qwen38Max, .qwen37Max, .qwen37Plus, .qwen35Plus, .qwenPlus,
         .qwen38Flash, .qwen37Flash, .qwen35Flash, .qwenFlash, .qwenTurbo,
     ]
 
     /// The day this catalog was last checked against the provider's pages.
-    static let verifiedOn = LLMModelInfo.day(2026, 10, 10)
-    /// The cheapest current Flash model with image input (at the base tier,
-    /// prompts up to 32K tokens); the `qwen-flash` alias is text-only, pinned
-    /// to a 2025 snapshot, and listed as legacy.
-    static let recommendedDefault: Self = .qwen37Flash
-    /// The newest Flash model: image input and `json_schema` support, and not
-    /// on Alibaba's legacy list.
+    static let verifiedOn = LLMModelInfo.day(2026, 12, 17)
+    /// The lowest-priced non-legacy vision model with a new-user quota on
+    /// both endpoints. Singapore no longer offers a quota for 3.7 Flash.
+    static let recommendedDefault: Self = .qwen4_35BA3B
     static let recommendedFallback: Self = .qwen38Flash
 
     static let freeAccess: LLMProviderFreeAccess = .newUserQuota(
-        note: "1M free tokens per model for 90 days after activating Model Studio (Beijing region on the China site, Singapore region on the international site)."
+        note: "1M free tokens per eligible model for 90 days (Beijing on the China site, Singapore on the international site)."
     )
 
     var info: LLMModelInfo {
         switch self {
+        case .qwen4Max:
+            LLMModelInfo(
+                modelID: "qwen4-max", displayName: "Qwen 4 Max", storageKey: "qwen4Max", generation: 4.0,
+                pricing: LLMModelPricing(input: 1.5, output: 4.5), contextWindow: 1_000_000
+            )
+        case .qwen4_35BA3B:
+            LLMModelInfo(
+                modelID: "qwen4-35b-a3b", displayName: "Qwen 4 35B A3B", storageKey: "qwen4_35BA3B", generation: 4.0,
+                pricing: LLMModelPricing(input: 0.06, output: 0.36), contextWindow: 1_000_000
+            )
         case .qwen38Max:
             LLMModelInfo(
                 modelID: "qwen3.8-max",
@@ -84,6 +87,7 @@ public extension QwenModel {
                 modelID: "qwen3.5-plus",
                 displayName: "Qwen 3.5 Plus",
                 storageKey: "qwen35Plus",
+                lifecycle: .deprecated(shutdown: LLMModelInfo.day(2027, 1, 19)),
                 generation: 3.5,
                 pricing: LLMModelPricing(input: 0.4, output: 2.4),
                 contextWindow: 1_000_000
@@ -91,6 +95,7 @@ public extension QwenModel {
         case .qwenPlus:
             LLMModelInfo(
                 modelID: "qwen-plus", displayName: "Qwen Plus", storageKey: "qwenPlus",
+                lifecycle: .deprecated(shutdown: LLMModelInfo.day(2027, 3, 1)),
                 pricing: LLMModelPricing(input: 0.4, output: 1.2), supportsImageInput: false, contextWindow: 1_000_000
             )
         case .qwen38Flash:
@@ -112,6 +117,7 @@ public extension QwenModel {
                 modelID: "qwen3.5-flash",
                 displayName: "Qwen 3.5 Flash",
                 storageKey: "qwen35Flash",
+                lifecycle: .deprecated(shutdown: LLMModelInfo.day(2027, 3, 1)),
                 generation: 3.5,
                 pricing: LLMModelPricing(input: 0.1, output: 0.4),
                 contextWindow: 1_000_000
@@ -119,6 +125,7 @@ public extension QwenModel {
         case .qwenFlash:
             LLMModelInfo(
                 modelID: "qwen-flash", displayName: "Qwen Flash", storageKey: "qwenFlash",
+                lifecycle: .deprecated(shutdown: LLMModelInfo.day(2027, 3, 1)),
                 pricing: LLMModelPricing(input: 0.05, output: 0.4), supportsImageInput: false, contextWindow: 1_000_000
             )
         case .qwenTurbo:
@@ -135,6 +142,8 @@ public extension QwenModel {
     /// and 3.7 series; 3.7 Flash is the cheapest current model there.
     var successor: Self? {
         switch self {
+        case .qwen35Plus, .qwenPlus: .qwen37Plus
+        case .qwen35Flash, .qwenFlash: .qwen38Flash
         case .qwenTurbo: .qwen37Flash
         default: nil
         }

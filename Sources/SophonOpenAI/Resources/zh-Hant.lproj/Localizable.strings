@@ -3,12 +3,16 @@
 //  SophonOpenAI
 //
 
+"openai.error.apiAccessRequired" = "若要使用 %@ API，請啟用按量付費並確保帳戶餘額大於零，或選擇包含 API 用量的付費方案。";
 "openai.error.apiKeyMissing" = "未設定 %@ API 金鑰，請在設定中新增。";
 "openai.error.contentBlocked" = "AI 無法處理此內容。";
 "openai.error.insufficientQuota" = "API 帳戶餘額不足，請到服務商處檢查帳單。";
 "openai.error.invalidAPIKey" = "%@ API 金鑰無效，請在設定中檢查。";
 "openai.error.invalidEndpoint" = "設定的 API 端點無效（%@）。";
 "openai.error.invalidRequest" = "服務商拒絕了該請求（%@）。";
+"openai.error.modelActivationRequired" = "請在火山方舟控制台開通此模型";
+"openai.error.modelCheckAccess" = "請在火山方舟控制台檢查模型或推論端點 ID 及帳號權限";
+"openai.error.modelEndpointRequired" = "請在自訂模型中填入有權使用的推論端點 ID（ep-…）";
 "openai.error.modelRetired" = "所選模型已不可用（%@），已切換至備用模型，請重試。";
 "openai.error.pinnedModelRetired" = "請求的模型已不可用（%@），所選模型未變更。";
 "openai.error.serverError" = "AI 伺服器錯誤（%d）";

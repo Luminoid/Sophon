@@ -42,9 +42,9 @@
 		375238F324744E0919E4F53F /* JSONExtractorViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = JSONExtractorViewController.swift; sourceTree = "<group>"; };
 		5466E819F16A43AFCFD06B82 /* ExampleAPIKeySectionView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExampleAPIKeySectionView.swift; sourceTree = "<group>"; };
 		6E02ED2142426D5A4D3AEC75 /* ExampleProviderDescriptor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExampleProviderDescriptor.swift; sourceTree = "<group>"; };
-		76207D49CA60CD9B0BF527D1 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
+		76207D49CA60CD9B0BF527D1 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 		775077DB3634F04BC6847697 /* ExampleModelPicker.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExampleModelPicker.swift; sourceTree = "<group>"; };
-		7CB907E84264F535C6D43C18 /* SophonExample.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = SophonExample.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		7CB907E84264F535C6D43C18 /* SophonExample.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = SophonExample.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		817D160F3D3124E6DCADCFC8 /* ProviderSettingsViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProviderSettingsViewController.swift; sourceTree = "<group>"; };
 		9AE933132F9278ED49F7DAB6 /* ExampleControls.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExampleControls.swift; sourceTree = "<group>"; };
 		A6A3DBEBD3ADD3023E601304 /* ExampleLog.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExampleLog.swift; sourceTree = "<group>"; };
@@ -196,7 +196,6 @@
 				LastUpgradeCheck = 2600;
 				TargetAttributes = {
 					30B08ABAF8819D0EDCA1E20D = {
-						DevelopmentTeam = "";
 						ProvisioningStyle = Automatic;
 					};
 				};

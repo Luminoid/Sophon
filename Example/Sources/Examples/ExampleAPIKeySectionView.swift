@@ -169,8 +169,9 @@ final class ExampleAPIKeySectionView: UIView {
     /// Shows what the Keychain holds now; the page calls it on every refresh.
     func update(_ key: ExampleProviderState.Key) {
         self.key = key
-        if !key.isStored {
-            revealedKey = nil
+        // Another window can replace a revealed key with one having the same masked suffix.
+        if let revealedKey, !key.isStored || loadKey?() != revealedKey {
+            self.revealedKey = nil
         }
         render()
     }

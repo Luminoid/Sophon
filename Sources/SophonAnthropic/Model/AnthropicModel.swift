@@ -18,6 +18,7 @@ public enum AnthropicModel: LLMModelPreset {
     case claudeOpus5
     case claudeSonnet5
     case claudeHaiku45
+    case claudeFable52
     case claudeFable51
     case claudeFable5
     case claudeOpus48

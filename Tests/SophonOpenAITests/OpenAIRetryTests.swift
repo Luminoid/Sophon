@@ -70,6 +70,44 @@ struct OpenAIRetryTests {
         #expect(LLMMockURLProtocol.requestCount(for: Self.groqHost) == 2)
     }
 
+    @Test(arguments: [
+        ("ModelNotOpen", "Your account PRIVATE has not activated the model doubao-seed-2-1-turbo-260628."),
+        ("InvalidEndpointOrModel.NotFound", "The model or endpoint doubao-seed-2-2-turbo-261215 does not exist or you do not have access to it."),
+        ("InvalidEndpointOrModel.ModelIDAccessDisabled", "Please use a custom endpoint ID instead."),
+    ])
+    func `Ark access failures preserve the selected model and never try a fallback`(code: String, message: String) async throws {
+        let host = "ark.cn-beijing.volces.com"
+        let body = #"{"error":{"code":"\#(code)","type":"NotFound","message":"\#(message)"}}"#
+        LLMMockURLProtocol.setStubs([.init(statusCode: 404, json: body, headers: ["x-request-id": "ark-request"])], for: host)
+        let configuration = DoubaoClientConfiguration(keychainAccount: "com.sophon.tests.doubao", defaults: LLMTestSupport.makeDefaults())
+        let client = DoubaoAPIClient(configuration: configuration, session: LLMMockURLProtocol.makeSession())
+        let selected: DoubaoModel = code == "ModelNotOpen" ? .seed21Turbo : .seed22Turbo
+        client.modelStore.select(selected)
+        let recorder = LLMLogRecorder()
+
+        do {
+            _ = try await recorder.record {
+                try await client.sendPlainText(label: "chat") { variant in
+                    try client.buildRequest(promptText: "hello", apiKey: "test-key", modelID: variant.modelID)
+                }
+            }
+            Issue.record("Expected an access error")
+        } catch let error as OpenAIError {
+            guard case let .invalidRequest(reason) = error else {
+                Issue.record("Unexpected error \(error)")
+                return
+            }
+            #expect(!error.isRetryable)
+            #expect(!reason.isEmpty && !reason.contains("openai.error.") && !reason.contains("PRIVATE"))
+        }
+        #expect(LLMMockURLProtocol.requestCount(for: host) == 1)
+        #expect(client.modelStore.current == selected)
+        #expect(configuration.defaults.string(forKey: configuration.modelDefaultsKey) == selected.storageKey)
+        #expect(recorder.contains(code))
+        #expect(recorder.contains("ark-request"))
+        #expect(!recorder.containsAnywhere("PRIVATE"))
+    }
+
     @Test
     func `Unknown model retries on the fallback and persists the reset`() async throws {
         let defaults = LLMTestSupport.makeDefaults()
@@ -334,6 +372,23 @@ struct OpenAIRetryTests {
 
         let free = try await router.listFreeModels(apiKey: "test-key")
         #expect(free.map(\.id) == ["nvidia/nemotron-3.5-lightning:free"])
+    }
+
+    @Test
+    func `Model listings read DeepSeek and Mistral context limits and prefer context_length`() async throws {
+        let listing = """
+        {"data":[
+          {"id":"deepseek-flash","context_window":1048576},
+          {"id":"mistral-small-latest","max_context_length":262144},
+          {"id":"gateway","context_length":12345,"context_window":23456,"max_context_length":34567},
+          {"id":"unknown","context_window":"variable","max_context_length":0}
+        ]}
+        """
+        LLMMockURLProtocol.setStubs([.init(statusCode: 200, json: listing)], for: Self.groqHost)
+
+        let models = try await makeGroq().listModels(apiKey: "test-key")
+        #expect(models.map(\.inputTokenLimit) == [1_048_576, 262_144, 12345, nil])
+        #expect(DeepSeekModel.current.allSatisfy { $0.info.contextWindow == 1_048_576 })
     }
 
     @Test

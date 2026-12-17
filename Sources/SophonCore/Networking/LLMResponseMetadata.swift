@@ -26,7 +26,7 @@ package struct LLMResponseMetadata: Sendable, Equatable {
 
     /// "; request abc; tokens 1200 in, 340 out" for the end of a log line, or "" when nothing is known.
     package var logSuffix: String {
-        [requestID.map { "request \($0)" }, usageText].compactMap(\.self).map { "; \($0)" }.joined()
+        [requestID.map { "request \(LLMDiagnostic.token($0))" }, usageText].compactMap(\.self).map { "; \($0)" }.joined()
     }
 
     /// The token counts alone: "tokens 1200 in, 340 out", nil when the provider reported none.

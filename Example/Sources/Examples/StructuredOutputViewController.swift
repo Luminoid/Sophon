@@ -91,7 +91,7 @@ final class StructuredOutputViewController: ExampleGenerationPageViewController 
         resultTextView.text = nil
         let prompt = "Analyze the following text.\n\n" + text
         let started = ContinuousClock.now
-        ExampleLog.info("Structured Output: analyzing \(text.count) characters with \(provider.title) (\(provider.client.currentModelID))")
+        ExampleLog.info("Structured Output: analyzing \(text.count) characters with \(provider.title) (\(provider.logModelID))")
         // A cancelled task must not touch UI afterwards: a newer analyze owns
         // the result view and button by then.
         generateTask = Task { [weak self] in
@@ -101,7 +101,7 @@ final class StructuredOutputViewController: ExampleGenerationPageViewController 
                 guard let self, !Task.isCancelled else { return }
                 // Read after the call: a retired model falls back to another one within it.
                 let modelID = provider.client.currentModelID
-                ExampleLog.info("Structured Output: \(provider.title) (\(modelID)) returned a TextAnalysis in \(ExampleLog.elapsed(since: started))")
+                ExampleLog.info("Structured Output: \(provider.title) returned a TextAnalysis in \(ExampleLog.elapsed(since: started))")
                 finishAnalyze()
                 showResult("""
                 provider: \(provider.title) (\(modelID))
@@ -114,7 +114,7 @@ final class StructuredOutputViewController: ExampleGenerationPageViewController 
                 finishAnalyze()
                 // A cancellation is the caller's doing, never a failure to show.
                 guard !(error is CancellationError) else { return }
-                ExampleLog.error("Structured Output: \(provider.title) (\(provider.client.currentModelID)) failed", error: error)
+                ExampleLog.error("Structured Output: \(provider.title) failed", error: error)
                 showResult("Error: \(describe(error, from: provider))", isError: true)
             }
         }

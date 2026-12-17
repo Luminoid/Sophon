@@ -54,7 +54,7 @@ public struct OpenAICompatibleConfiguration<Model: OpenAICompatibleModel>: Senda
     public var storesResponses: Bool
     /// App attribution some gateways ask for (OpenRouter's `X-Title`); sent only when set.
     public var appName: String?
-    /// App attribution some gateways ask for (OpenRouter's `HTTP-Referer`); sent only when set.
+    /// App attribution (`HTTP-Referer`). Only HTTP(S) URLs without credentials, query or fragment are sent.
     public var appURL: URL?
 
     public init(

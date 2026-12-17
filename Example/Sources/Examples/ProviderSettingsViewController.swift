@@ -25,6 +25,8 @@ final class ProviderSettingsViewController: ExamplePageViewController {
 
     private let provider: ExampleProviderDescriptor
     private var listTask: Task<Void, Never>?
+    private var listingID = UUID()
+    private var catalogTask: Task<Void, Never>?
 
     private lazy var keySection: ExampleAPIKeySectionView = {
         let section = ExampleAPIKeySectionView(providerTitle: provider.title)
@@ -58,6 +60,8 @@ final class ProviderSettingsViewController: ExamplePageViewController {
     }()
 
     private lazy var modelButton = ExampleControls.makeMenuButton(accessibilityLabel: "Model", hint: "Opens a list of models.")
+    private lazy var refreshButton = ExampleControls.makeSecondaryButton("Check GitHub for new models") { [weak self] in self?.refreshCatalog() }
+    private lazy var catalogStatus = ExampleControls.makeBodyLabel()
     private lazy var fetchButton = ExampleControls.makeSecondaryButton("Fetch models from the API") { [weak self] in self?.fetchModels() }
 
     /// Picks one of the fetched IDs as a custom model; shown once a listing succeeds.
@@ -79,7 +83,7 @@ final class ProviderSettingsViewController: ExamplePageViewController {
     init(provider: ExampleProviderDescriptor) {
         self.provider = provider
         super.init(nibName: nil, bundle: nil)
-        title = provider.title
+        title = provider.taggedTitle
     }
 
     @available(*, unavailable)
@@ -88,6 +92,7 @@ final class ProviderSettingsViewController: ExamplePageViewController {
     }
 
     deinit {
+        catalogTask?.cancel()
         listTask?.cancel()
     }
 
@@ -102,6 +107,7 @@ final class ProviderSettingsViewController: ExamplePageViewController {
         }
 
         addSectionHeader("API Key")
+        if let requirement = provider.keyRequirement { addFootnote(requirement) }
         stackView.addArrangedSubview(keySection)
         addFootnote(
             "Stored in the Keychain under the account this app's configuration names, one per provider and region. "
@@ -122,8 +128,17 @@ final class ProviderSettingsViewController: ExamplePageViewController {
             "Presets are the catalog's current models, last checked against the provider's pages on \(ExampleModelOption.day(provider.catalogVerifiedOn)); Sophon picks the default. "
                 + "A stored model the app no longer offers resolves through the successor chain, then the fallback model."
         )
+        if provider.isSupported {
+            stackView.addArrangedSubview(refreshButton)
+            addFootnote(
+                "Checks Sophon’s public catalog for all providers marked Supported. GitHub receives no API key. "
+                    + "New model IDs appear in the Model menu for their provider and region. Your selection stays the same."
+            )
+            catalogStatus.isHidden = true
+            stackView.addArrangedSubview(catalogStatus)
+        }
         stackView.addArrangedSubview(fetchButton)
-        addFootnote(provider.listModelsNote)
+        addFootnote("Uses your API key to ask \(provider.title) directly. \(provider.listModelsNote)")
         stackView.addArrangedSubview(fetchedModelButton)
         stackView.addArrangedSubview(resultTextView)
 
@@ -137,6 +152,7 @@ final class ProviderSettingsViewController: ExamplePageViewController {
         // Another window can change this provider's key, toggle, or model, or the demo selection.
         // A selector-based observer unregisters itself when the page goes away.
         NotificationCenter.default.addObserver(self, selector: #selector(providersDidChange), name: ExampleProviders.didChangeNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(keyDidChange), name: ExampleProviders.keyDidChangeNotification, object: nil)
     }
 
     override func viewWillAppear(_ animated: Bool) {
@@ -176,6 +192,9 @@ final class ProviderSettingsViewController: ExamplePageViewController {
     }
 
     private func saveKey(_ key: String) {
+        // Different keys can share the same masked suffix. Compare just for
+        // this save so submitting the same key keeps the conversation.
+        let keyChanged = provider.configuration.loadAPIKey() != key
         do {
             try provider.configuration.saveAPIKey(key)
         } catch {
@@ -192,7 +211,7 @@ final class ProviderSettingsViewController: ExamplePageViewController {
             ExampleLog.info("\(provider.title): feature toggle switched on with the first key")
             status = "Key saved, and \(provider.title) is switched on."
         }
-        ExampleProviders.providerDidChange(provider, keyChanged: true)
+        ExampleProviders.providerDidChange(provider, keyChanged: keyChanged)
         keySection.storedKeyDidChange()
         keySection.showStatus(status)
         refreshStatus()
@@ -214,7 +233,7 @@ final class ProviderSettingsViewController: ExamplePageViewController {
         guard provider.configuration.deleteAPIKey() else {
             ExampleLog.error("\(provider.title): the Keychain refused to remove the API key")
             // Read again: the refusal says something about the item too (a locked device reads as unreadable).
-            ExampleProviders.providerDidChange(provider, keyChanged: true)
+            ExampleProviders.keychainMayHaveChanged()
             keySection.showStatus("The Keychain refused to remove the key. Unlock the device and try again.", isError: true)
             refreshStatus()
             return
@@ -226,16 +245,58 @@ final class ProviderSettingsViewController: ExamplePageViewController {
         refreshStatus()
     }
 
-    private func fetchModels() {
+    private func refreshCatalog() {
+        guard provider.isSupported, let feed = ExampleProviders.feed else { return }
+        catalogTask?.cancel()
+        setBusy(true, on: refreshButton)
+        catalogStatus.isHidden = true
+        catalogTask = Task { [weak self] in
+            let message: String
+            do {
+                let snapshot = try await feed.refresh()
+                guard !Task.isCancelled else { return }
+                ExampleProviders.apply(snapshot)
+                message = "Catalog revision \(snapshot.revision) is up to date."
+            } catch {
+                guard !Task.isCancelled else { return }
+                ExampleLog.error("Catalog refresh failed", error: error)
+                message = "Couldn’t update the catalog. Your existing models are still available."
+            }
+            guard let self else { return }
+            setBusy(false, on: refreshButton)
+            catalogStatus.text = message
+            catalogStatus.isHidden = false
+            announce(message)
+        }
+    }
+
+    /// Invalidate even an offscreen listing or an already presented menu.
+    /// The public catalog is independent of the account that listed models.
+    @objc private func keyDidChange(_ notification: Notification) {
+        guard notification.object as? String == provider.title else { return }
+        clearListing()
+    }
+
+    private func clearListing() {
         listTask?.cancel()
+        listTask = nil
+        listingID = UUID()
+        setBusy(false, on: fetchButton)
+        resultTextView.text = nil
+        fetchedModelButton.menu = nil
+        fetchedModelButton.isHidden = true
+    }
+
+    private func fetchModels() {
+        clearListing()
         setBusy(true, on: fetchButton)
         showResult("Loading…")
-        fetchedModelButton.isHidden = true
         ExampleLog.info("\(provider.title): fetching the model list")
         // A cancelled task must not touch UI afterwards: a newer fetch owns
         // the listing and the button by then.
         listTask = Task { [weak self, provider] in
             do {
+                try Task.checkCancellation()
                 let models = try await provider.listModels()
                 guard let self, !Task.isCancelled else { return }
                 ExampleLog.info("\(provider.title): the API listed \(models.count) models")
@@ -257,8 +318,8 @@ final class ProviderSettingsViewController: ExamplePageViewController {
 
     /// A listed ID becomes a custom model: the catalog presets are a dated snapshot, the listing is live.
     private func selectFetchedModel(_ id: String) {
-        provider.selectCustomModel(id)
-        ExampleLog.info("\(provider.title): custom model \(id) selected from the listing")
+        guard provider.selectCustomModel(id) else { return }
+        ExampleLog.info("\(provider.title): model \(provider.logModelID) selected from the listing")
         ExampleProviders.providerDidChange(provider)
         modelDidChange()
     }
@@ -293,15 +354,18 @@ final class ProviderSettingsViewController: ExamplePageViewController {
         modelButton.accessibilityValue = provider.currentModelName()
     }
 
-    private func showListing(_ models: [LLMRemoteModel]) {
+    private func showListing(_ listed: [LLMRemoteModel]) {
+        let models = listed.filter { provider.canSelectCustomModel($0.id) }
         guard !models.isEmpty else {
-            showResult("No models returned.")
+            showResult(listed.isEmpty ? "No models returned." : "The provider returned no usable model IDs.")
             return
         }
         showResult(models.map(ExampleProviderDescriptor.listingLine).joined(separator: "\n"), announcement: "\(models.count) models listed.")
+        let currentListingID = listingID
         var items: [UIMenuElement] = models.prefix(Self.maxFetchedModelMenuItems).map { model in
             UIAction(title: model.id, subtitle: model.displayName == model.id ? nil : model.displayName) { [weak self] _ in
-                self?.selectFetchedModel(model.id)
+                guard let self, listingID == currentListingID else { return }
+                selectFetchedModel(model.id)
             }
         }
         let leftOut = models.count - items.count

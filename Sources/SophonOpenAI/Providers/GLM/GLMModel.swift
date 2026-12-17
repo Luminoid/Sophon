@@ -13,6 +13,7 @@ import SophonCore
 
 /// Zhipu / Z.ai GLM presets.
 public enum GLMModel: OpenAIRegionalModel {
+    case glm54
     case glm53
     case glm53Flash
     case glm53FlashX

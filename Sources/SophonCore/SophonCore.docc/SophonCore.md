@@ -53,7 +53,9 @@ An app usually imports a provider target, which re-exports this module. Import `
 - ``LLMModelPricing``
 - ``LLMCurrency``
 - ``LLMProviderFreeAccess``
+- ``LLMModelID``
 - ``LLMModelStore``
+- ``LLMModelFeed``
 - ``LLMCatalogAudit``
 
 ### Configuration and clients

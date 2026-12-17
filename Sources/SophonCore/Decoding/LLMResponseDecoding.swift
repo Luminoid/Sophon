@@ -19,9 +19,9 @@ public extension LLMDecoding {
     /// genuinely malformed response. A real truncation is the provider
     /// client's to report before it gets here. On failure an `.error` line
     /// describes the text without quoting it (its top-level shape, its size,
-    /// whether repair was tried, the coding path), with the top-level key
-    /// names in its private part, the raw text goes to a private `.debug` line, and `invalidResponse()` is thrown. Lines go
-    /// under the `Core` category of `SophonLog`.
+    /// whether repair was tried, the coding path). Debug mode can include a
+    /// bounded private excerpt of the failed output. Then `invalidResponse()`
+    /// is thrown. Lines go under the `Core` category of `SophonLog`.
     static func decodeStructured<T: Decodable>(
         _ type: T.Type,
         from text: String,
@@ -66,12 +66,8 @@ package extension LLMDecoding {
             return recovered
         }
         let fingerprint = SchemaMismatchFingerprint(text: text, responseText: responseText, repairAttempted: repaired != nil, error: decodeError)
-        SophonLog.error(
-            category,
-            "Failed to decode \(providerName) \(label): \(fingerprint.text)",
-            private: [LLMJSONExtractor.decodingErrorDetail(decodeError), fingerprint.keys].compactMap(\.self).joined(separator: "; ")
-        )
-        SophonLog.debug(category, "\(providerName) \(label) raw response", private: String(text.prefix(500)))
+        SophonLog.error(category, "Failed to decode \(providerName) \(label): \(fingerprint.text)")
+        LLMDiagnostic.debugText(category, "\(providerName) \(label) failed structured response", text)
         throw invalidResponse()
     }
 }
@@ -80,14 +76,7 @@ package extension LLMDecoding {
 /// it: the decoding error's kind and coding path, the top-level shape, the
 /// size, and which recovery steps ran.
 private struct SchemaMismatchFingerprint {
-    /// Top-level keys listed at most; each is cut to `maxKeyLength` characters.
-    private static let maxKeys = 12
-    private static let maxKeyLength = 32
-
-    /// The public part: no key names, since a dictionary-shaped answer's keys are model output.
     let text: String
-    /// The top-level key names, for the private part of the line.
-    let keys: String?
 
     init(text: String, responseText: String?, repairAttempted: Bool, error: any Error) {
         let trimmedResponse = responseText?.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -100,17 +89,6 @@ private struct SchemaMismatchFingerprint {
             "repair attempted: \(repairAttempted ? "yes" : "no")",
         ]
         self.text = parts.joined(separator: "; ")
-        keys = Self.keyNames(of: text)
-    }
-
-    private static func keyNames(of text: String) -> String? {
-        guard let dictionary = (try? JSONSerialization.jsonObject(with: Data(text.utf8), options: [.fragmentsAllowed])) as? [String: Any] else {
-            return nil
-        }
-        let keys = dictionary.keys.sorted()
-        let shown = keys.prefix(maxKeys).map { String($0.prefix(maxKeyLength)) }
-        let more = keys.count > maxKeys ? ", +\(keys.count - maxKeys) more" : ""
-        return "top-level keys [\(shown.joined(separator: ", "))\(more)]"
     }
 
     private static func shape(of text: String) -> String {

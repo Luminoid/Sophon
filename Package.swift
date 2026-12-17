@@ -40,6 +40,7 @@ let package = Package(
             name: "SophonOpenAI",
             dependencies: [
                 "SophonCore",
+                "SophonGemini",
             ],
             path: "Sources/SophonOpenAI",
             resources: [
@@ -75,7 +76,7 @@ let package = Package(
         ),
         .testTarget(
             name: "SophonOpenAITests",
-            dependencies: ["SophonOpenAI", "SophonTestSupport"],
+            dependencies: ["SophonOpenAI", "SophonGemini", "SophonTestSupport"],
             path: "Tests/SophonOpenAITests"
         ),
         .testTarget(

@@ -106,22 +106,23 @@ public final class AnthropicAPIClient: LLMClient {
     ) throws -> AnthropicRequest {
         let resolvedModelID = modelID ?? modelStore.current.modelID
         let preset = AnthropicModel.allStandardCases.first { $0.modelID == resolvedModelID } ?? .custom(resolvedModelID)
+        let logModelID = preset.isCustom ? "custom" : resolvedModelID
         if contents.contains(where: { ($0.role == .system || $0.role == .assistant) && $0.parts.contains(where: \.isMedia) }) {
             SophonLog.warning(.anthropic, "Claude: media parts in system and assistant messages are dropped; images and documents go in user turns only")
         }
         if let effort = configuration.effort, !preset.supportedEfforts.contains(effort) {
             SophonLog.once(
-                "anthropic.effort.\(resolvedModelID).\(effort.rawValue)",
+                "anthropic.effort.\(logModelID).\(effort.rawValue)",
                 .warning,
                 .anthropic,
-                "Claude: \(resolvedModelID) does not take effort '\(effort.rawValue)'; requests to it leave it out"
+                "Claude: \(logModelID) does not take effort '\(effort.rawValue)'; requests to it leave it out"
             )
         }
         let body = AnthropicRequest.make(
             modelID: resolvedModelID,
             messages: contents,
             maxTokens: configuration.maxOutputTokens,
-            temperature: preset.info.supportsTemperature ? temperature : nil,
+            temperature: configuration.apiVersion < "2026-10-21" && preset.info.supportsTemperature ? temperature : nil,
             schema: responseSchema,
             effort: configuration.effort,
             supportedEfforts: preset.supportedEfforts,
@@ -137,7 +138,7 @@ public final class AnthropicAPIClient: LLMClient {
             case .fromConversation:
                 .invalidRequest("The conversation ends on an assistant turn, which \(resolvedModelID) does not accept; end it on a user turn")
             }
-            SophonLog.warning(.anthropic, "Claude: \(resolvedModelID) does not accept a conversation that ends on an assistant turn; the request is not sent", error: error)
+            SophonLog.warning(.anthropic, "Claude: \(logModelID) does not accept a conversation that ends on an assistant turn; the request is not sent")
             throw error
         }
         return body
@@ -158,12 +159,12 @@ public final class AnthropicAPIClient: LLMClient {
     private func makeListRequest(apiKey: String, afterID: String?) throws -> URLRequest {
         let base = try endpointURL(path: "models")
         guard var components = URLComponents(url: base, resolvingAgainstBaseURL: false) else {
-            throw AnthropicError.invalidEndpoint(configuration.apiBaseURL)
+            throw AnthropicError.invalidEndpoint(LLMHTTP.endpointDescription(configuration.apiBaseURL))
         }
         var items = [URLQueryItem(name: "limit", value: "1000")]
         if let afterID { items.append(URLQueryItem(name: "after_id", value: afterID)) }
         components.queryItems = items
-        guard let url = components.url else { throw AnthropicError.invalidEndpoint(configuration.apiBaseURL) }
+        guard let url = components.url else { throw AnthropicError.invalidEndpoint(LLMHTTP.endpointDescription(configuration.apiBaseURL)) }
         return try makeBaseRequest(apiKey: apiKey, url: url, method: "GET")
     }
 
@@ -173,17 +174,15 @@ public final class AnthropicAPIClient: LLMClient {
     private func endpointURL(path: String) throws -> URL {
         guard let base = URL(string: configuration.apiBaseURL), LLMHTTP.isUsableEndpoint(base),
               base.query() == nil, base.fragment() == nil else {
-            throw AnthropicError.invalidEndpoint(configuration.apiBaseURL)
+            throw AnthropicError.invalidEndpoint(LLMHTTP.endpointDescription(configuration.apiBaseURL))
         }
         return base.appending(path: path)
     }
 
     private func makeBaseRequest(apiKey: String, url: URL, method: String) throws -> URLRequest {
-        // The key rides in a header, never in the URL: NSURLError userInfo
-        // embeds the failing URL verbatim, so a query-string key would leak
-        // into every transport-error log.
+        // Keep the key in a header. A transport error can include the entire failing URL.
         guard LLMHTTP.isUsableEndpoint(url) else {
-            throw AnthropicError.invalidEndpoint(url.absoluteString)
+            throw AnthropicError.invalidEndpoint(LLMHTTP.endpointDescription(url.absoluteString))
         }
         var request = URLRequest(url: url)
         request.httpMethod = method
@@ -331,6 +330,7 @@ public final class AnthropicAPIClient: LLMClient {
             fallbackModelID: modelStore.resolvedFallback(avoiding: retiredModelIDs).modelID,
             canDownscaleImages: canDownscaleImages,
             category: .anthropic,
+            logModelID: LLMModelStore<AnthropicModel>.logModelID,
             metadata: Self.responseMetadata,
             // The status an unknown model comes with.
             requestedModelOnStatuses: [404],
@@ -356,9 +356,11 @@ public final class AnthropicAPIClient: LLMClient {
         repeat {
             let request = try makeListRequest(apiKey: apiKey, afterID: afterID)
             let (data, httpResponse) = try await performRequest(request)
-            try throwForStatus(httpResponse, data: data, resetsRetiredModel: false)
-            let page = try LLMHTTP.decodeBody(AnthropicModelListResponse.self, from: data, describing: "the Claude model list", category: .anthropic) {
-                AnthropicError.invalidResponse(.undecodableModelList)
+            let page = try LLMDiagnostic.withRequest(request) {
+                try throwForStatus(httpResponse, data: data, resetsRetiredModel: false)
+                return try LLMHTTP.decodeBody(AnthropicModelListResponse.self, from: data, describing: "the Claude model list", status: httpResponse.statusCode, category: .anthropic) {
+                    AnthropicError.invalidResponse(.undecodableModelList)
+                }
             }
             models += (page.data ?? []).map(\.remoteModel)
             afterID = page.hasMore == true ? page.lastID : nil
@@ -410,26 +412,31 @@ public final class AnthropicAPIClient: LLMClient {
         ) { AnthropicError.invalidResponse(.undecodableEnvelope) }
 
         // Read once, and only for a failure line: the loop's success line reads its own.
-        lazy var metadata = Self.responseMetadata(data: data, response: httpResponse).logSuffix
+        lazy var metadata = Self.responseMetadata(data: data, response: httpResponse)
+        func debugResponse(_ summary: String) {
+            guard SophonLog.isLogging(.debug) else { return }
+            guard LLMDiagnostic.allSafe(response.stopReason, response.stopDetails?.category, metadata.requestID) else { return }
+            LLMDiagnostic.debugText(.anthropic, summary, response.extractedText)
+        }
         if response.isRefusal {
-            SophonLog.warning(.anthropic, "Claude refused the request\(response.stopDetails?.category.map { " (\($0))" } ?? "")\(metadata)")
-            let refusal = [response.extractedText, response.stopDetails?.explanation].compactMap(\.self).filter { !$0.isEmpty }
-            if !refusal.isEmpty {
-                SophonLog.debug(.anthropic, "Claude refusal text", private: refusal.joined(separator: "\n"))
-            }
+            debugResponse("Claude refusal text")
+            SophonLog.warning(.anthropic, "Claude refused the request\(response.stopDetails?.category.map { " (\(LLMDiagnostic.token($0)))" } ?? "")\(metadata.logSuffix)")
             throw AnthropicError.contentBlocked("refusal")
         }
         if response.isTruncated {
-            SophonLog.warning(.anthropic, "Claude response truncated (\(response.stopReason ?? "max_tokens")) at maxOutputTokens \(configuration.maxOutputTokens)\(metadata)")
+            debugResponse("Claude truncated response text")
+            let reason = response.stopReason.map(LLMDiagnostic.token) ?? "max_tokens"
+            SophonLog.warning(.anthropic, "Claude response truncated (\(reason)) at maxOutputTokens \(configuration.maxOutputTokens)\(metadata.logSuffix)")
             throw AnthropicError.responseTruncated
         }
         // A paused or tool-calling turn is not finished; its text is partial.
         if let reason = response.unexpectedStopReason {
-            SophonLog.warning(.anthropic, "Claude response ended early (\(reason))\(metadata)")
+            debugResponse("Claude unfinished response text")
+            SophonLog.warning(.anthropic, "Claude response ended early (\(LLMDiagnostic.token(reason)))\(metadata.logSuffix)")
             throw AnthropicError.invalidResponse(.unexpectedFinish)
         }
         guard let text = response.extractedText, !text.isEmpty else {
-            SophonLog.warning(.anthropic, "Claude response carried no text (stop reason: \(response.stopReason ?? "none"))\(metadata)")
+            SophonLog.warning(.anthropic, "Claude response carried no text (stop reason: \(response.stopReason.map(LLMDiagnostic.token) ?? "none"))\(metadata.logSuffix)")
             throw AnthropicError.invalidResponse(.emptyText)
         }
         return text
@@ -444,51 +451,53 @@ public final class AnthropicAPIClient: LLMClient {
         guard !(200 ... 299).contains(status) else { return }
         let payload = AnthropicErrorBody.parse(data)
         let message = payload?.message ?? "HTTP \(status)"
-        // The API's message can quote the request, so it only ever goes to the private part.
-        let providerText = payload?.message ?? (data.isEmpty ? nil : "body is not an API error: \(LLMHTTP.unrecognizedBodyDetail(data, status: status))")
         let requestID = LLMHTTP.requestID(in: httpResponse)
+        if SophonLog.isLogging(.debug), LLMDiagnostic.allSafe(payload?.type, requestID),
+           !["authentication_error", "permission_error", "invalid_api_key"].contains(payload?.type?.lowercased() ?? "") {
+            LLMDiagnostic.debugError(.anthropic, "Claude API error details (HTTP \(status))", status: status, message: payload?.message, body: data)
+        }
         let detail = LLMErrorDetail(
             providerMessage: payload?.message,
             retryAfter: LLMHTTP.retryAfterSeconds(from: httpResponse, cap: LLMRetryPolicy.delayCeiling),
             requestID: requestID
         )
-        // Error type and request ID: what a public line may say about the body.
-        let label = "HTTP \(status), \(payload?.type ?? "no error body")\(requestID.map { ", request \($0)" } ?? "")"
+        let errorType = payload?.type.map(LLMDiagnostic.token) ?? "no error body"
+        let label = "HTTP \(status), \(errorType)\(requestID.map { ", request \(LLMDiagnostic.token($0))" } ?? "")"
 
         switch status {
         case 401, 403:
             // The error type goes to the log, never the message: a rejection
             // may quote what was sent.
-            SophonLog.error(.anthropic, "Claude API key rejected (HTTP \(status), \(payload?.type ?? "no error body"))")
+            SophonLog.error(.anthropic, "Claude API key rejected (HTTP \(status), \(errorType))")
             throw AnthropicError.invalidAPIKey
         case 402:
-            SophonLog.error(.anthropic, "Claude API reports a billing problem (\(label))", private: providerText)
+            SophonLog.error(.anthropic, "Claude API reports a billing problem (\(label))")
             throw AnthropicError.insufficientQuota
         case 404:
             if resetsRetiredModel, let payload, payload.indicatesUnknownModel {
                 try throwModelRetired(payload: payload, requestedModelID: requestedModelID)
             }
-            SophonLog.error(.anthropic, "Claude API endpoint not found (\(label))", private: providerText)
+            SophonLog.error(.anthropic, "Claude API endpoint not found (\(label))")
             throw AnthropicError.serverError(404, detail)
         case 400:
             if payload?.indicatesInsufficientCredit == true {
-                SophonLog.error(.anthropic, "Claude API reports an exhausted credit balance (\(label))", private: providerText)
+                SophonLog.error(.anthropic, "Claude API reports an exhausted credit balance (\(label))")
                 throw AnthropicError.insufficientQuota
             }
-            SophonLog.error(.anthropic, "Claude API rejected the request (\(label))", private: providerText)
+            SophonLog.error(.anthropic, "Claude API rejected the request (\(label))")
             throw AnthropicError.invalidRequest(message)
         case 413:
-            SophonLog.warning(.anthropic, "Claude API request too large (\(label))", private: providerText)
+            SophonLog.warning(.anthropic, "Claude API request too large (\(label))")
             throw AnthropicError.requestTooLarge
         case 429:
             let wait = detail.retryAfter.map { String(format: "; the server asks for %.0fs", $0) } ?? ""
-            SophonLog.warning(.anthropic, "Claude API rate limited (\(label))\(wait)", private: providerText)
+            SophonLog.warning(.anthropic, "Claude API rate limited (\(label))\(wait)")
             throw AnthropicError.rateLimited(detail)
         case 529:
-            SophonLog.warning(.anthropic, "Claude API overloaded (\(label))", private: providerText)
+            SophonLog.warning(.anthropic, "Claude API overloaded (\(label))")
             throw AnthropicError.overloaded
         default:
-            SophonLog.error(.anthropic, "Claude API server error (\(label))", private: providerText)
+            SophonLog.error(.anthropic, "Claude API server error (\(label))")
             throw AnthropicError.serverError(status, detail)
         }
     }

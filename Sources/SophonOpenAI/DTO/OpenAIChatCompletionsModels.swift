@@ -17,6 +17,7 @@ struct OpenAIChatRequest: Encodable {
     let maxTokens: Int?
     let maxCompletionTokens: Int?
     let responseFormat: OpenAIResponseFormat?
+    let enableThinking: Bool?
 
     func encode(to encoder: any Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
@@ -26,6 +27,7 @@ struct OpenAIChatRequest: Encodable {
         try container.encodeIfPresent(maxTokens, forKey: .maxTokens)
         try container.encodeIfPresent(maxCompletionTokens, forKey: .maxCompletionTokens)
         try container.encodeIfPresent(responseFormat, forKey: .responseFormat)
+        try container.encodeIfPresent(enableThinking, forKey: .enableThinking)
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -33,6 +35,7 @@ struct OpenAIChatRequest: Encodable {
         case maxTokens = "max_tokens"
         case maxCompletionTokens = "max_completion_tokens"
         case responseFormat = "response_format"
+        case enableThinking = "enable_thinking"
     }
 }
 
@@ -41,10 +44,12 @@ struct OpenAIChatRequest: Encodable {
 struct OpenAIChatMessage: Encodable {
     let role: String
     let parts: [OpenAIChatContentPart]
+    var continuation: String?
 
     func encode(to encoder: any Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
         try container.encode(role, forKey: .role)
+        try container.encodeIfPresent(continuation, forKey: .continuation)
         let texts = parts.compactMap(\.plainText)
         if texts.count == parts.count {
             try container.encode(texts.joined(separator: "\n\n"), forKey: .content)
@@ -55,6 +60,7 @@ struct OpenAIChatMessage: Encodable {
 
     private enum CodingKeys: String, CodingKey {
         case role, content
+        case continuation = "reasoning_content"
     }
 }
 
@@ -211,46 +217,33 @@ struct OpenAIChatChoice: Decodable {
 }
 
 /// `{"code": 502, "message": "..."}` inside a 2xx body. The code is an HTTP
-/// status on OpenRouter; one that is no number (or a bare string error)
-/// counts as 500, as Gemini's in-body errors do.
+/// status on OpenRouter. Keep string codes and types for key rejections.
 struct OpenAIChatBodyError: Decodable {
-    let code: Int
-    let message: String?
+    let payload: OpenAIErrorPayload
 
     init(from decoder: any Decoder) throws {
         if let text = try? decoder.singleValueContainer().decode(String.self) {
-            code = 500
-            message = text
-            return
-        }
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        message = (try? container.decodeIfPresent(String.self, forKey: .message)) ?? nil
-        if let number = try? container.decodeIfPresent(Int.self, forKey: .code) {
-            code = number
-        } else if let string = try? container.decodeIfPresent(String.self, forKey: .code), let number = Int(string) {
-            code = number
+            payload = OpenAIErrorPayload(message: text)
         } else {
-            code = 500
+            payload = try OpenAIErrorPayload(from: decoder)
         }
-    }
-
-    private enum CodingKeys: String, CodingKey {
-        case code, message
     }
 }
 
 struct OpenAIChatResponseMessage: Decodable {
     let content: String?
     let refusal: String?
+    let continuation: String?
 
     init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         refusal = try container.decodeIfPresent(String.self, forKey: .refusal)
+        continuation = try? container.decode(String.self, forKey: .continuation)
         // A few providers return `content` as an array of text parts.
         if let text = try? container.decodeIfPresent(String.self, forKey: .content) {
             content = text
         } else if let parts = try? container.decodeIfPresent([OpenAIChatTextPart].self, forKey: .content) {
-            content = parts.compactMap(\.text).joined()
+            content = parts.filter { $0.type == nil || $0.type == "text" || $0.type == "output_text" }.compactMap(\.text).joined()
         } else {
             content = nil
         }
@@ -258,9 +251,11 @@ struct OpenAIChatResponseMessage: Decodable {
 
     private enum CodingKeys: String, CodingKey {
         case content, refusal
+        case continuation = "reasoning_content"
     }
 }
 
 struct OpenAIChatTextPart: Decodable {
+    let type: String?
     let text: String?
 }

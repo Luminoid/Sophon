@@ -20,6 +20,8 @@ public final class OpenAICompatibleClient<Model: OpenAICompatibleModel>: LLMClie
     public let configuration: OpenAICompatibleConfiguration<Model>
     public let modelStore: LLMModelStore<Model>
     private let transport: LLMClientSession
+    /// Separate clients, including the two Kimi regions, never share context.
+    private let conversationOwner = UUID()
     /// Models the provider reported retired to this client (see
     /// `LLMModelStore.recordRetirement(of:retired:)`).
     private var retiredModelIDs: Set<String> = []
@@ -112,8 +114,10 @@ public final class OpenAICompatibleClient<Model: OpenAICompatibleModel>: LLMClie
             temperature: preset.info.supportsTemperature ? temperature : nil,
             maxOutputTokens: configuration.maxOutputTokens,
             schema: responseSchema,
+            chatProvider: .init(Model.self),
             expectsJSON: expectsJSON,
-            storesResponses: configuration.storesResponses
+            storesResponses: configuration.storesResponses,
+            continuationOwner: Model.self == KimiModel.self && resolvedModelID.hasPrefix("kimi-k3") ? conversationOwner : nil
         )
     }
 
@@ -130,8 +134,8 @@ public final class OpenAICompatibleClient<Model: OpenAICompatibleModel>: LLMClie
         // embeds the failing URL verbatim, so a query-string key would leak
         // into every transport-error log.
         let url = endpoint.url(path: path)
-        guard LLMHTTP.isUsableEndpoint(url) else {
-            throw OpenAIError.invalidEndpoint(url.absoluteString)
+        guard LLMHTTP.isUsableEndpoint(url), url.query() == nil, url.fragment() == nil else {
+            throw OpenAIError.invalidEndpoint(LLMHTTP.endpointDescription(url.absoluteString))
         }
         var request = URLRequest(url: url)
         request.httpMethod = method
@@ -147,7 +151,7 @@ public final class OpenAICompatibleClient<Model: OpenAICompatibleModel>: LLMClie
         if let appName = configuration.appName {
             request.setValue(appName, forHTTPHeaderField: "X-Title")
         }
-        if let appURL = configuration.appURL {
+        if let appURL = configuration.appURL, LLMHTTP.isUsableEndpoint(appURL), appURL.query() == nil, appURL.fragment() == nil {
             request.setValue(appURL.absoluteString, forHTTPHeaderField: "HTTP-Referer")
         }
         return request
@@ -225,6 +229,17 @@ public final class OpenAICompatibleClient<Model: OpenAICompatibleModel>: LLMClie
         try await generateText(label: label, contents: contents, temperature: temperature, retryPolicy: retryPolicy, apiKey: requireAPIKey())
     }
 
+    /// Keep the returned turn in memory for subsequent requests through this
+    /// client. Only its visible text is part of LLMMessage's JSON encoding.
+    public func generateReply(label: String, contents: [LLMMessage], retryPolicy: LLMRetryPolicy?) async throws -> LLMMessage {
+        try await generateReply(label: label, contents: contents, retryPolicy: retryPolicy, apiKey: requireAPIKey())
+    }
+
+    func generateReply(label: String, contents: [LLMMessage], retryPolicy: LLMRetryPolicy? = nil, apiKey: String) async throws -> LLMMessage {
+        let result = try await sendConversation(label: label, contents: contents, temperature: 0.3, retryPolicy: retryPolicy, apiKey: apiKey)
+        return LLMMessage(assistantText: result.text, continuation: Model.self == KimiModel.self ? result.continuation : nil, owner: conversationOwner)
+    }
+
     /// `generateStructured` with the key handed in, so tests reach the path
     /// without a Keychain.
     func generateStructured<T: Decodable>(
@@ -261,13 +276,23 @@ public final class OpenAICompatibleClient<Model: OpenAICompatibleModel>: LLMClie
         retryPolicy: LLMRetryPolicy?,
         apiKey: String
     ) async throws -> String {
+        try await sendConversation(label: label, contents: contents, temperature: temperature, retryPolicy: retryPolicy, apiKey: apiKey).text
+    }
+
+    private func sendConversation(
+        label: String,
+        contents: [LLMMessage],
+        temperature: Double,
+        retryPolicy: LLMRetryPolicy?,
+        apiKey: String
+    ) async throws -> (text: String, continuation: String?) {
         try await sendWithRetry(label: label, policy: retryPolicy ?? configuration.retryPolicy, canDownscaleImages: false, buildRequest: { [self] variant in
             var request = try makeBaseRequest(apiKey: apiKey, path: endpoint.wireFormat.generationPath, method: "POST")
             let plan = makePlan(contents: contents, modelID: variant.modelID, responseSchema: nil, temperature: temperature)
             request.httpBody = try await Self.encodeBody(plan)
             return request
         }, decode: { data, response, requestedModelID in
-            try self.extractPlainTextResponse(data: data, httpResponse: response, requestedModelID: requestedModelID)
+            try self.validatedReply(data: data, httpResponse: response, requestedModelID: requestedModelID)
         })
     }
 
@@ -286,6 +311,7 @@ public final class OpenAICompatibleClient<Model: OpenAICompatibleModel>: LLMClie
             fallbackModelID: modelStore.resolvedFallback(avoiding: retiredModelIDs).modelID,
             canDownscaleImages: canDownscaleImages,
             category: .openAI,
+            logModelID: LLMModelStore<Model>.logModelID,
             metadata: Self.responseMetadata,
             // The statuses an unknown model comes with.
             requestedModelOnStatuses: [400, 404],
@@ -308,9 +334,11 @@ public final class OpenAICompatibleClient<Model: OpenAICompatibleModel>: LLMClie
     public func listModels(apiKey: String) async throws -> [LLMRemoteModel] {
         let request = try makeBaseRequest(apiKey: apiKey, path: "models", method: "GET")
         let (data, httpResponse) = try await performRequest(request)
-        try throwForStatus(httpResponse, data: data, resetsRetiredModel: false)
-        let list = try LLMHTTP.decodeBody(OpenAIModelListResponse.self, from: data, describing: "the \(providerDisplayName) model list", category: .openAI) {
-            OpenAIError.invalidResponse(.undecodableModelList)
+        let list = try LLMDiagnostic.withRequest(request) {
+            try throwForStatus(httpResponse, data: data, resetsRetiredModel: false)
+            return try LLMHTTP.decodeBody(OpenAIModelListResponse.self, from: data, describing: "the \(providerDisplayName) model list", category: .openAI) {
+                OpenAIError.invalidResponse(.undecodableModelList)
+            }
         }
         let models = (list.data ?? []).map(\.remoteModel)
         SophonLog.info(.openAI, "\(providerDisplayName): listed \(models.count) models")
@@ -330,7 +358,7 @@ public final class OpenAICompatibleClient<Model: OpenAICompatibleModel>: LLMClie
         label: String,
         requestedModelID: String? = nil
     ) throws -> T {
-        let responseText = try validatedText(data: data, httpResponse: httpResponse, requestedModelID: requestedModelID)
+        let responseText = try validatedReply(data: data, httpResponse: httpResponse, requestedModelID: requestedModelID).text
         return try LLMDecoding.decodeStructured(
             type,
             from: LLMJSONExtractor.extractJSON(from: responseText),
@@ -344,7 +372,7 @@ public final class OpenAICompatibleClient<Model: OpenAICompatibleModel>: LLMClie
 
     /// The response text. `requestedModelID` as in `decodeResponse`.
     public func extractPlainTextResponse(data: Data, httpResponse: HTTPURLResponse, requestedModelID: String? = nil) throws -> String {
-        try validatedText(data: data, httpResponse: httpResponse, requestedModelID: requestedModelID)
+        try validatedReply(data: data, httpResponse: httpResponse, requestedModelID: requestedModelID).text
     }
 
     /// What a 2xx body amounts to, in the terms both wire formats share.
@@ -353,6 +381,7 @@ public final class OpenAICompatibleClient<Model: OpenAICompatibleModel>: LLMClie
         /// top-level or on a choice when the provider behind it fails).
         var bodyError: OpenAIChatBodyError?
         let text: String?
+        var continuation: String?
         let refusal: String?
         let isTruncated: Bool
         let isFiltered: Bool
@@ -372,6 +401,7 @@ public final class OpenAICompatibleClient<Model: OpenAICompatibleModel>: LLMClie
             return Outcome(
                 bodyError: response.bodyError,
                 text: response.extractedText,
+                continuation: response.choices?.first?.message?.continuation,
                 refusal: response.refusal,
                 isTruncated: response.isTruncated,
                 isFiltered: response.isFiltered,
@@ -393,26 +423,37 @@ public final class OpenAICompatibleClient<Model: OpenAICompatibleModel>: LLMClie
 
     /// Map HTTP status and body error/refusal/truncation states to `OpenAIError`,
     /// returning the response text when it carries some.
-    private func validatedText(data: Data, httpResponse: HTTPURLResponse, requestedModelID: String?) throws -> String {
+    private func validatedReply(data: Data, httpResponse: HTTPURLResponse, requestedModelID: String?) throws -> (text: String, continuation: String?) {
         try throwForStatus(httpResponse, data: data, resetsRetiredModel: true, requestedModelID: requestedModelID)
 
         let outcome = try self.outcome(of: data, status: httpResponse.statusCode)
 
         // Read once, and only for a failure line: the loop's success line reads its own.
         lazy var metadata = Self.responseMetadata(data: data, response: httpResponse)
+        lazy var canPreview = SophonLog.isLogging(.debug) && !outcome.isFiltered && LLMDiagnostic.allSafe(metadata.requestID, outcome.ending)
         if let bodyError = outcome.bodyError {
+            let payload = bodyError.payload
+            let status = payload.code.flatMap(Int.init)
+            let mentionsKey = payload.indicatesAuthenticationFailure
+            if status == 401 || ((status == 400 || status == 403 || status == nil) && mentionsKey) {
+                SophonLog.error(.openAI, "\(providerDisplayName) API key rejected in an HTTP \(httpResponse.statusCode) body")
+                throw OpenAIError.invalidAPIKey(provider: providerDisplayName)
+            }
+            // Region denials and quota failures can also quote the key. Keep
+            // their status without passing on the message.
+            let message = status == 403 || mentionsKey ? nil : payload.message
             // Retried like the status it names: an upstream 502 is as transient as our own.
+            let code = status ?? 500
             SophonLog.error(
                 .openAI,
-                "\(providerDisplayName) API error in an HTTP \(httpResponse.statusCode) body (code \(bodyError.code))\(metadata.logSuffix)",
-                private: bodyError.message
+                "\(providerDisplayName) API error in an HTTP \(httpResponse.statusCode) body (code \(code))\(metadata.logSuffix)"
             )
-            throw OpenAIError.serverError(bodyError.code, LLMErrorDetail(providerMessage: bodyError.message, requestID: metadata.requestID))
+            if canPreview { Self.debugProviderError(payload, status: code, requestID: metadata.requestID) }
+            throw OpenAIError.serverError(code, LLMErrorDetail(providerMessage: message, requestID: metadata.requestID))
         }
         if let refusal = outcome.refusal {
-            // The refusal is model output, and tends to restate the prompt.
             SophonLog.warning(.openAI, "\(providerDisplayName) refused the request\(metadata.logSuffix)")
-            SophonLog.debug(.openAI, "\(providerDisplayName) refusal text", private: refusal)
+            if canPreview { LLMDiagnostic.debugText(.openAI, "Model refusal", refusal) }
             throw OpenAIError.contentBlocked("refusal")
         }
         if outcome.isFiltered {
@@ -420,21 +461,30 @@ public final class OpenAICompatibleClient<Model: OpenAICompatibleModel>: LLMClie
             throw OpenAIError.contentBlocked("content_filter")
         }
         if outcome.isTruncated {
+            let ending = outcome.ending.map(LLMDiagnostic.token) ?? "output token limit"
             SophonLog.warning(
                 .openAI,
-                "\(providerDisplayName) response truncated (\(outcome.ending ?? "output token limit")) at maxOutputTokens \(configuration.maxOutputTokens)\(metadata.logSuffix)"
+                "\(providerDisplayName) response truncated (\(ending)) at maxOutputTokens \(configuration.maxOutputTokens)\(metadata.logSuffix)"
             )
+            if canPreview { LLMDiagnostic.debugText(.openAI, "Truncated response", outcome.text) }
             throw OpenAIError.responseTruncated
         }
         if let failure = outcome.failure {
-            SophonLog.warning(.openAI, "\(providerDisplayName) response ended early (\(failure))\(metadata.logSuffix)")
+            SophonLog.warning(.openAI, "\(providerDisplayName) response ended early (\(LLMDiagnostic.token(failure)))\(metadata.logSuffix)")
+            if canPreview {
+                if failure == "failed", let payload = OpenAIErrorBody.parse(data) {
+                    Self.debugProviderError(payload, status: payload.code.flatMap(Int.init) ?? 500, requestID: metadata.requestID)
+                } else {
+                    LLMDiagnostic.debugText(.openAI, "Response ended early", outcome.text)
+                }
+            }
             throw OpenAIError.invalidResponse(.unexpectedFinish)
         }
         guard let text = outcome.text, !text.isEmpty else {
-            SophonLog.warning(.openAI, "\(providerDisplayName) response carried no text (ending: \(outcome.ending ?? "none"))\(metadata.logSuffix)")
+            SophonLog.warning(.openAI, "\(providerDisplayName) response carried no text (ending: \(outcome.ending.map(LLMDiagnostic.token) ?? "none"))\(metadata.logSuffix)")
             throw OpenAIError.invalidResponse(.emptyText)
         }
-        return text
+        return (text, outcome.continuation)
     }
 
     /// Status mapping shared by generation and listing. Only a body that names
@@ -445,17 +495,20 @@ public final class OpenAICompatibleClient<Model: OpenAICompatibleModel>: LLMClie
         let status = httpResponse.statusCode
         guard !(200 ... 299).contains(status) else { return }
         let payload = OpenAIErrorBody.parse(data)
-        let message = payload?.message ?? "HTTP \(status)"
-        // The provider's message can quote the request, so it only ever goes to the private part.
-        let providerText = payload?.message ?? (data.isEmpty ? nil : "body is not an API error: \(LLMHTTP.unrecognizedBodyDetail(data, status: status))")
+        // A provider may echo a key even in a quota or rate-limit message.
+        // Preserve the status, retry delay and request ID in that case.
+        let mentionsKey = payload?.indicatesAuthenticationFailure == true
+        let safeMessage = mentionsKey ? nil : payload?.message
+        let message = safeMessage ?? "HTTP \(status)"
         let requestID = LLMHTTP.requestID(in: httpResponse)
+        Self.debugProviderError(payload, status: status, requestID: requestID, body: data)
         let detail = LLMErrorDetail(
-            providerMessage: payload?.message,
+            providerMessage: safeMessage,
             retryAfter: LLMHTTP.retryAfterSeconds(from: httpResponse, cap: LLMRetryPolicy.delayCeiling),
             requestID: requestID
         )
         // Type, code, and request ID: what a public line may say about the body.
-        let label = "HTTP \(status), \(payload?.logLabel ?? "no error body")\(requestID.map { ", request \($0)" } ?? "")"
+        let label = "HTTP \(status), \(payload?.logLabel ?? "no error body")\(requestID.map { ", request \(LLMDiagnostic.token($0))" } ?? "")"
 
         switch status {
         case 401:
@@ -464,23 +517,34 @@ public final class OpenAICompatibleClient<Model: OpenAICompatibleModel>: LLMClie
             // Providers also answer 403 for an unsupported region, a plan that
             // lacks the model, an exhausted free tier, and a moderation verdict.
             guard let payload else { try throwKeyRejected(status: status, payload: nil) }
-            if payload.indicatesAuthenticationFailure { try throwKeyRejected(status: status, payload: payload) }
+            if mentionsKey { try throwKeyRejected(status: status, payload: payload) }
             if payload.indicatesInsufficientQuota {
-                SophonLog.error(.openAI, "\(providerDisplayName) reports exhausted quota (\(label))", private: providerText)
+                SophonLog.error(.openAI, "\(providerDisplayName) reports exhausted quota (\(label))")
                 throw OpenAIError.insufficientQuota
             }
             if payload.indicatesContentPolicy {
                 SophonLog.warning(.openAI, "\(providerDisplayName) blocked the request (\(label))")
                 throw OpenAIError.contentBlocked("content_filter")
             }
-            SophonLog.error(.openAI, "\(providerDisplayName) denied the request (\(label))", private: providerText)
+            SophonLog.error(.openAI, "\(providerDisplayName) denied the request (\(label))")
             throw OpenAIError.invalidRequest(message)
         case 402:
-            SophonLog.error(.openAI, "\(providerDisplayName) reports insufficient credit (\(label))", private: providerText)
+            // Mistral uses 2314 for a plan without API usage and 2306 for a
+            // missing plan. The same 2306 on a 403 means activation is pending.
+            if Model.self == MistralModel.self, let payload,
+               payload.code == "2314" || payload.code == "2306" || payload.type?.lowercased() == "billing_no_api_budget_configured" {
+                SophonLog.error(.openAI, "\(providerDisplayName) requires API access to be enabled (\(label))")
+                throw OpenAIError.apiAccessRequired(provider: providerDisplayName)
+            }
+            SophonLog.error(.openAI, "\(providerDisplayName) reports insufficient credit (\(label))")
             throw OpenAIError.insufficientQuota
         case 400, 404, 422:
+            if let issue = payload?.modelAccessIssue {
+                SophonLog.error(.openAI, "\(providerDisplayName) model access failed (\(label)), selection unchanged")
+                throw OpenAIError.invalidRequest(issue.recoveryHint)
+            }
             if status != 422, resetsRetiredModel, let payload, payload.indicatesUnknownModel {
-                try throwModelRetired(status: status, payload: payload, requestedModelID: requestedModelID)
+                try throwModelRetired(label: label, payload: payload, requestedModelID: requestedModelID)
             }
             // Moonshot answers its content filter with a 400 (`content_filter`), and
             // DashScope an account in arrears (`Arrearage`).
@@ -489,24 +553,24 @@ public final class OpenAICompatibleClient<Model: OpenAICompatibleModel>: LLMClie
                 throw OpenAIError.contentBlocked("content_filter")
             }
             if status == 400, payload?.indicatesInsufficientQuota == true {
-                SophonLog.error(.openAI, "\(providerDisplayName) reports exhausted quota (\(label))", private: providerText)
+                SophonLog.error(.openAI, "\(providerDisplayName) reports exhausted quota (\(label))")
                 throw OpenAIError.insufficientQuota
             }
-            SophonLog.error(.openAI, "\(providerDisplayName) rejected the request (\(label))", private: providerText)
+            SophonLog.error(.openAI, "\(providerDisplayName) rejected the request (\(label))")
             throw status == 404 ? OpenAIError.serverError(status, detail) : OpenAIError.invalidRequest(message)
         case 413:
-            SophonLog.warning(.openAI, "\(providerDisplayName) API request too large (\(label))", private: providerText)
+            SophonLog.warning(.openAI, "\(providerDisplayName) API request too large (\(label))")
             throw OpenAIError.requestTooLarge
         case 429:
             if payload?.indicatesInsufficientQuota == true {
-                SophonLog.error(.openAI, "\(providerDisplayName) reports exhausted quota (\(label))", private: providerText)
+                SophonLog.error(.openAI, "\(providerDisplayName) reports exhausted quota (\(label))")
                 throw OpenAIError.insufficientQuota
             }
             let wait = detail.retryAfter.map { String(format: "; the server asks for %.0fs", $0) } ?? ""
-            SophonLog.warning(.openAI, "\(providerDisplayName) API rate limited (\(label))\(wait)", private: providerText)
+            SophonLog.warning(.openAI, "\(providerDisplayName) API rate limited (\(label))\(wait)")
             throw OpenAIError.rateLimited(detail)
         default:
-            SophonLog.error(.openAI, "\(providerDisplayName) API server error (\(label))", private: providerText)
+            SophonLog.error(.openAI, "\(providerDisplayName) API server error (\(label))")
             throw OpenAIError.serverError(status, detail)
         }
     }
@@ -521,15 +585,28 @@ public final class OpenAICompatibleClient<Model: OpenAICompatibleModel>: LLMClie
     /// The failing model is the one the request named; when the caller could
     /// not say, the one the message quotes; when it quotes none, the stored
     /// selection. IDs are compared whole: "gpt-4.1" is not "gpt-4.1-nano".
-    private func throwModelRetired(status: Int, payload: OpenAIErrorPayload, requestedModelID: String?) throws -> Never {
+    private func throwModelRetired(label: String, payload: OpenAIErrorPayload, requestedModelID: String?) throws -> Never {
         let failing = requestedModelID ?? payload.quotedModelID ?? modelStore.current.modelID
         let outcome = modelStore.applyRetirement(
-            of: failing, retired: &retiredModelIDs, providerName: providerDisplayName, verdict: "is unknown (HTTP \(status))", category: .openAI
+            of: failing, retired: &retiredModelIDs, providerName: providerDisplayName, verdict: "is unknown (\(label))", category: .openAI
         )
         throw outcome == .pinned ? OpenAIError.pinnedModelRetired(failing) : OpenAIError.modelRetired(failing)
     }
 
     // MARK: - Logging
+
+    /// Credential, moderation and account-access errors can quote private input
+    /// or account identifiers even when the HTTP status suggests a server error.
+    private static func debugProviderError(_ payload: OpenAIErrorPayload?, status: Int, requestID: String?, body: Data? = nil) {
+        guard SophonLog.isLogging(.debug),
+              LLMDiagnostic.allSafe(payload?.type, payload?.code, requestID),
+              payload?.indicatesAuthenticationFailure != true,
+              payload?.indicatesContentPolicy != true,
+              payload?.modelAccessIssue == nil,
+              payload?.code != "401", payload?.code != "403", payload?.code != "407"
+        else { return }
+        LLMDiagnostic.debugError(.openAI, "Provider error (status \(status))", status: status, message: payload?.message, body: body)
+    }
 
     /// The request ID (the `x-request-id` header, else the body's `id`) and
     /// token counts of a response in either wire format, for log lines.

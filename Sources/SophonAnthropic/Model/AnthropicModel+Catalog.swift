@@ -2,21 +2,17 @@
 //  AnthropicModel+Catalog.swift
 //  SophonAnthropic
 //
-//  Anthropic (Claude) catalog. Verified against platform.claude.com (models
-//  overview, each model's page, deprecations, pricing) on 2026-10-10. Opus
-//  5.5 (2026-09-22), Sonnet 5.5 (2026-09-28), Haiku 5.5 (2026-10-07), and
-//  Fable 5.1 are the latest models; Opus 5, Sonnet 5, Fable 5, and the 4.x
-//  line carry a "legacy" label and are still served. Sonnet 4.5 was
-//  deprecated on 2026-09-30 and retires 2026-11-30, with Sonnet 5.5 as the
-//  documented replacement. Every other model is active with a "not sooner
-//  than" retirement date; the nearest are Haiku 4.5 (2026-10-15) and Opus 4.5
-//  (2026-11-24), so a deprecation notice for either can come at any time
-//  (Anthropic gives at least 60 days' notice).
+//  Anthropic (Claude) catalog. Checked against platform.claude.com (models,
+//  pricing, migration guides and deprecations) on 2026-12-17. Fable 5.2,
+//  Opus 5.5, Sonnet 5.5 and Haiku 5.5 are the latest general models. The
+//  Mythos variants require separate organization approval. Sonnet 4.5 retired
+//  on 2026-11-30 and Opus 4.5 retires on 2027-01-22. Both alias IDs follow
+//  the same retirement schedule as the corresponding dated snapshots.
 //
 //  Haiku 5.5 bills by prompt length: $0.10 / $0.50 per 1M tokens for prompts
 //  up to 100K tokens, $0.50 / $2.50 above; `pricing` records the lower tier.
-//  A non-default temperature is a 400 on Claude 4.7 and later (Sonnet 5.5 and
-//  Haiku 5.5 included); the 4.6 and 4.5 lines and Haiku 4.5 still accept one.
+//  The default 2023-06-01 API accepts temperature on Claude 4.5 and 4.6.
+//  From API version 2026-10-21 the parameter is invalid on every model.
 //  A conversation that ends on an assistant turn (prefill) is a 400 on Claude
 //  4.6 and later (`acceptsPrefill`). Reasoning effort is accepted by Opus 4.5
 //  and later except Sonnet 4.5 and Haiku 4.5, with `xhigh` from 4.7 on and
@@ -32,12 +28,12 @@ import SophonCore
 
 public extension AnthropicModel {
     static let allStandardCases: [Self] = [
-        .claudeOpus55, .claudeSonnet55, .claudeHaiku55, .claudeOpus5, .claudeSonnet5, .claudeHaiku45, .claudeFable51, .claudeFable5,
+        .claudeOpus55, .claudeSonnet55, .claudeHaiku55, .claudeOpus5, .claudeSonnet5, .claudeHaiku45, .claudeFable52, .claudeFable51, .claudeFable5,
         .claudeOpus48, .claudeOpus47, .claudeOpus46, .claudeSonnet46, .claudeOpus45, .claudeSonnet45,
     ]
 
     /// The day this catalog was last checked against the provider's pages.
-    static let verifiedOn = LLMModelInfo.day(2026, 10, 10)
+    static let verifiedOn = LLMModelInfo.day(2026, 12, 17)
     /// Sonnet over Opus for the same reason Gemini defaults to Flash over Pro:
     /// end users pay per token on their own key.
     static let recommendedDefault: Self = .claudeSonnet55
@@ -45,9 +41,8 @@ public extension AnthropicModel {
     /// window, image input, and effort levels as the default.
     static let recommendedFallback: Self = .claudeHaiku55
 
-    static let freeAccess: LLMProviderFreeAccess = .trialCredit(
-        note: "A small free credit for new Console accounts (may require phone verification); afterwards usage is prepaid in the Console."
-    )
+    /// New Console accounts receive no signup credit. Some paid plans include API credits.
+    static let freeAccess: LLMProviderFreeAccess = .none
 
     var info: LLMModelInfo {
         switch self {
@@ -116,6 +111,17 @@ public extension AnthropicModel {
                 releaseDate: LLMModelInfo.day(2025, 10, 15),
                 pricing: LLMModelPricing(input: 1.00, output: 5.00),
                 contextWindow: 200_000
+            )
+        case .claudeFable52:
+            LLMModelInfo(
+                modelID: "claude-fable-5-2",
+                displayName: "Claude Fable 5.2",
+                storageKey: "claudeFable52",
+                generation: 5.2,
+                releaseDate: LLMModelInfo.day(2026, 11, 9),
+                pricing: LLMModelPricing(input: 8.00, output: 40.00),
+                supportsTemperature: false,
+                contextWindow: 1_000_000
             )
         case .claudeFable51:
             LLMModelInfo(
@@ -186,18 +192,18 @@ public extension AnthropicModel {
                 modelID: "claude-opus-4-5",
                 displayName: "Claude Opus 4.5",
                 storageKey: "claudeOpus45",
+                lifecycle: .deprecated(shutdown: LLMModelInfo.day(2027, 1, 22)),
                 generation: 4.5,
                 releaseDate: LLMModelInfo.day(2025, 11, 24),
                 pricing: LLMModelPricing(input: 5.00, output: 25.00),
                 contextWindow: 200_000
             )
         case .claudeSonnet45:
-            // Deprecated 2026-09-30; Anthropic names Sonnet 5.5 as the replacement.
             LLMModelInfo(
                 modelID: "claude-sonnet-4-5",
                 displayName: "Claude Sonnet 4.5",
                 storageKey: "claudeSonnet45",
-                lifecycle: .deprecated(shutdown: LLMModelInfo.day(2026, 11, 30)),
+                lifecycle: .retired(LLMModelInfo.day(2026, 11, 30)),
                 generation: 4.5,
                 releaseDate: LLMModelInfo.day(2025, 9, 29),
                 pricing: LLMModelPricing(input: 3.00, output: 15.00),
@@ -208,11 +214,10 @@ public extension AnthropicModel {
         }
     }
 
-    /// Anthropic's documented replacement for a deprecated preset (Sonnet 4.5,
-    /// retiring 2026-11-30). Current presets carry no successor. The store
-    /// walks this chain when a stored model is outside the app's roster.
+    /// Anthropic's documented replacements for Sonnet 4.5 and Opus 4.5.
     var successor: Self? {
         switch self {
+        case .claudeOpus45: .claudeOpus55
         case .claudeSonnet45: .claudeSonnet55
         default: nil
         }
@@ -224,7 +229,7 @@ public extension AnthropicModel {
     /// for a custom ID, about which nothing is known.
     var supportedEfforts: Set<AnthropicEffort> {
         switch self {
-        case .claudeOpus55, .claudeSonnet55, .claudeHaiku55, .claudeOpus5, .claudeSonnet5, .claudeFable51, .claudeFable5, .claudeOpus48, .claudeOpus47:
+        case .claudeOpus55, .claudeSonnet55, .claudeHaiku55, .claudeOpus5, .claudeSonnet5, .claudeFable52, .claudeFable51, .claudeFable5, .claudeOpus48, .claudeOpus47:
             [.low, .medium, .high, .xhigh, .max]
         case .claudeOpus46, .claudeSonnet46:
             [.low, .medium, .high, .max]
@@ -244,7 +249,7 @@ public extension AnthropicModel {
         switch self {
         case .claudeHaiku45, .claudeSonnet45, .claudeOpus45, .custom:
             true
-        case .claudeOpus55, .claudeSonnet55, .claudeHaiku55, .claudeOpus5, .claudeSonnet5, .claudeFable51, .claudeFable5,
+        case .claudeOpus55, .claudeSonnet55, .claudeHaiku55, .claudeOpus5, .claudeSonnet5, .claudeFable52, .claudeFable51, .claudeFable5,
              .claudeOpus48, .claudeOpus47, .claudeOpus46, .claudeSonnet46:
             false
         }

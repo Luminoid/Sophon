@@ -3,7 +3,7 @@
 //  SophonOpenAI
 //
 //  Zhipu / Z.ai GLM catalog. Verified against docs.z.ai and docs.bigmodel.cn
-//  on 2026-10-10: glm-4.7-flash and the vision glm-4.6v-flash are free of
+//  on 2026-12-17: glm-4.7-flash and the vision glm-4.6v-flash are free of
 //  charge on both sites at a low, undocumented concurrency; glm-4.5-flash is
 //  still listed free on Z.ai but was retired on the China site on 2026-01-30
 //  (requests route to glm-4.7-flash), so it is deprecated here. The GLM-5
@@ -11,15 +11,12 @@
 //  (api.z.ai) are separate accounts and keys. Prices are the international
 //  list in USD, for both endpoints: the catalog records one price list per
 //  provider, and the China site bills its own rates in CNY. JSON mode only
-//  (`json_object`). Context windows were checked against the model pages on
-//  both sites on 2026-09-28.
+//  (`json_object`). GLM-5.4 adds native image input at the same international
+//  list price as the text-only GLM-5.3.
 //
-//  Unconfirmed risk: Z.ai's OpenAPI spec gives the vision request
-//  (`ChatCompletionVisionRequest`) no `response_format` field ("Only text
-//  models support this field"). That covers glm-5.3-flash, glm-5.3-flashx,
-//  the 4.6V family, and the fallback glm-4.6v-flash, so whether they honor
-//  JSON mode (or reject the field) needs a live check; the schema in the
-//  prompt applies either way.
+//  Both sites document `response_format` support starting with GLM-5.3.
+//  Earlier models, including the two free recommendations, receive the
+//  schema or JSON instruction in the prompt alone.
 //
 
 import Foundation
@@ -27,10 +24,10 @@ import SophonCore
 
 public extension GLMModel {
     static let allStandardCases: [Self] = [
-        .glm53, .glm53Flash, .glm53FlashX, .glm52, .glm47, .glm47FlashX, .glm47Flash, .glm45Flash, .glm46V, .glm46VFlashX, .glm46VFlash,
+        .glm54, .glm53, .glm53Flash, .glm53FlashX, .glm52, .glm47, .glm47FlashX, .glm47Flash, .glm45Flash, .glm46V, .glm46VFlashX, .glm46VFlash,
     ]
     /// The day this catalog was last checked against the provider's pages.
-    static let verifiedOn = LLMModelInfo.day(2026, 10, 10)
+    static let verifiedOn = LLMModelInfo.day(2026, 12, 17)
     static let recommendedDefault: Self = .glm47Flash
     /// Free on both sites, unlike glm-4.5-flash, and the only free vision preset.
     static let recommendedFallback: Self = .glm46VFlash
@@ -41,6 +38,11 @@ public extension GLMModel {
 
     var info: LLMModelInfo {
         switch self {
+        case .glm54:
+            LLMModelInfo(
+                modelID: "glm-5.4", displayName: "GLM-5.4", storageKey: "glm54", generation: 5.4,
+                pricing: LLMModelPricing(input: 1.40, output: 4.40), contextWindow: 1_000_000
+            )
         case .glm53:
             LLMModelInfo(
                 modelID: "glm-5.3", displayName: "GLM-5.3", storageKey: "glm53", generation: 5.3,

@@ -60,7 +60,7 @@ public struct OpenAIEndpoint: Sendable, Equatable {
     /// `keychainAccount` (the China and international consoles issue
     /// different keys).
     public var keyPrefix: String
-    /// Base URL without a trailing slash, e.g. `https://api.groq.com/openai/v1`.
+    /// HTTP(S) base URL without user information, query or fragment, e.g. `https://api.groq.com/openai/v1`.
     public var baseURL: URL
     public var wireFormat: OpenAIWireFormat
     public var structuredOutputMode: OpenAIStructuredOutputMode

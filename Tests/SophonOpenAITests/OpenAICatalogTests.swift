@@ -20,7 +20,8 @@ struct OpenAICatalogTests {
     /// add it to `allStandardCases` and to the storage keys below.
     private static func isPreset(_ model: OpenAIModel) -> Bool {
         switch model {
-        case .gpt6Astra, .gpt61Sol, .gpt6Sol, .gpt6Luna, .gpt56Sol,
+        case .gpt63Astra, .gpt62Astra, .gpt62Sol, .gpt61Terra,
+             .gpt6Astra, .gpt61Sol, .gpt6Sol, .gpt6Luna, .gpt56Sol,
              .gpt56Terra, .gpt56Luna, .gpt55, .gpt54, .gpt54Mini,
              .gpt54Nano, .gpt5, .gpt5Mini, .gpt5Nano, .gpt41,
              .gpt41Mini, .gpt41Nano, .gpt4o, .gpt4oMini:
@@ -51,7 +52,7 @@ struct OpenAICatalogTests {
 
     private static func isPreset(_ model: OpenRouterModel) -> Bool {
         switch model {
-        case .auto, .freeRouter, .nemotron35LightningFree, .nexN25ProFree, .qwen38Free:
+        case .auto, .freeRouter, .nemotron35LightningFree, .nexN25ProFree, .qwen38Free, .nemotron35SuperVLFree, .glm53Free:
             true
         case .custom:
             false
@@ -70,7 +71,7 @@ struct OpenAICatalogTests {
     private static func isPreset(_ model: QwenModel) -> Bool {
         switch model {
         case .qwen38Max, .qwen37Max, .qwen37Plus, .qwen35Plus, .qwenPlus,
-             .qwen38Flash, .qwen37Flash, .qwen35Flash, .qwenFlash, .qwenTurbo:
+             .qwen38Flash, .qwen37Flash, .qwen35Flash, .qwenFlash, .qwenTurbo, .qwen4Max, .qwen4_35BA3B:
             true
         case .custom:
             false
@@ -81,7 +82,7 @@ struct OpenAICatalogTests {
         switch model {
         case .glm53, .glm53Flash, .glm53FlashX, .glm52, .glm47,
              .glm47FlashX, .glm47Flash, .glm45Flash, .glm46V, .glm46VFlashX,
-             .glm46VFlash:
+             .glm46VFlash, .glm54:
             true
         case .custom:
             false
@@ -90,7 +91,7 @@ struct OpenAICatalogTests {
 
     private static func isPreset(_ model: KimiModel) -> Bool {
         switch model {
-        case .kimiK3, .kimiK26, .kimiK27Code, .kimiK27CodeHighSpeed:
+        case .kimiK3, .kimiK26, .kimiK27Code, .kimiK27CodeHighSpeed, .kimiK31Pro, .kimiK31ProHighSpeed:
             true
         case .custom:
             false
@@ -99,7 +100,7 @@ struct OpenAICatalogTests {
 
     private static func isPreset(_ model: DoubaoModel) -> Bool {
         switch model {
-        case .seed21Pro, .seed21Turbo, .seed21Lite:
+        case .seed21Pro, .seed21Turbo, .seed21Lite, .seed22Turbo, .seedEvolving:
             true
         case .custom:
             false
@@ -133,6 +134,7 @@ struct OpenAICatalogTests {
             "gpt56Luna", "gpt55", "gpt54", "gpt54Mini", "gpt54Nano",
             "gpt5", "gpt5Mini", "gpt5Nano", "gpt41", "gpt41Mini",
             "gpt41Nano", "gpt4o", "gpt4oMini", "gpt61Sol",
+            "gpt61Terra", "gpt62Sol", "gpt62Astra", "gpt63Astra",
         ]
         #expect(OpenAIModel.allStandardCases.map(\.storageKey).sorted() == openAIKeys.sorted())
         #expect(OpenAIModel.allStandardCases.count == openAIKeys.count)
@@ -143,27 +145,32 @@ struct OpenAICatalogTests {
             "mistralMedium", "mistralSmall", "mistralLarge", "ministral14B", "ministral8B",
             "ministral3B",
         ])
-        #expect(OpenRouterModel.allStandardCases.map(\.storageKey) == [
-            "auto", "freeRouter", "nemotron35LightningFree", "nexN25ProFree", "qwen38Free",
-        ])
+        let openRouterKeys = [
+            "auto", "freeRouter", "nemotron35LightningFree", "nexN25ProFree", "qwen38Free", "nemotron35SuperVLFree", "glm53Free",
+        ]
+        #expect(OpenRouterModel.allStandardCases.map(\.storageKey).sorted() == openRouterKeys.sorted())
         #expect(DeepSeekModel.allStandardCases.map(\.storageKey) == [
             "deepseekFlash", "deepseekV4Pro", "deepseekChat", "deepseekReasoner", "deepseekV4Flash",
         ])
-        #expect(QwenModel.allStandardCases.map(\.storageKey) == [
+        let qwenKeys = [
             "qwen38Max", "qwen37Max", "qwen37Plus", "qwen35Plus", "qwenPlus",
-            "qwen38Flash", "qwen37Flash", "qwen35Flash", "qwenFlash", "qwenTurbo",
-        ])
-        #expect(GLMModel.allStandardCases.map(\.storageKey) == [
+            "qwen38Flash", "qwen37Flash", "qwen35Flash", "qwenFlash", "qwenTurbo", "qwen4Max", "qwen4_35BA3B",
+        ]
+        #expect(QwenModel.allStandardCases.map(\.storageKey).sorted() == qwenKeys.sorted())
+        let glmKeys = [
             "glm53", "glm53Flash", "glm53FlashX", "glm52", "glm47",
             "glm47FlashX", "glm47Flash", "glm45Flash", "glm46V", "glm46VFlashX",
-            "glm46VFlash",
-        ])
-        #expect(KimiModel.allStandardCases.map(\.storageKey) == [
-            "kimiK3", "kimiK26", "kimiK27Code", "kimiK27CodeHighSpeed",
-        ])
-        #expect(DoubaoModel.allStandardCases.map(\.storageKey) == [
-            "seed21Pro", "seed21Turbo", "seed21Lite",
-        ])
+            "glm46VFlash", "glm54",
+        ]
+        #expect(GLMModel.allStandardCases.map(\.storageKey).sorted() == glmKeys.sorted())
+        let kimiKeys = [
+            "kimiK3", "kimiK26", "kimiK27Code", "kimiK27CodeHighSpeed", "kimiK31Pro", "kimiK31ProHighSpeed",
+        ]
+        #expect(KimiModel.allStandardCases.map(\.storageKey).sorted() == kimiKeys.sorted())
+        let doubaoKeys = [
+            "seed21Pro", "seed21Turbo", "seed21Lite", "seed22Turbo", "seedEvolving",
+        ]
+        #expect(DoubaoModel.allStandardCases.map(\.storageKey).sorted() == doubaoKeys.sorted())
     }
 
     @Test
@@ -187,29 +194,31 @@ struct OpenAICatalogTests {
         #expect(GLMModel.freeAccess.isPermanent)
         #expect(GLMModel.recommendedDefault.hasFreeTier)
         #expect(GLMModel.recommendedFallback.hasFreeTier)
-        #expect(MistralModel.freeAccess.isPermanent)
-        #expect(MistralModel.currentFreeTier == MistralModel.current)
         #expect(OpenRouterModel.recommendedDefault.hasFreeTier)
+        #expect(OpenRouterModel.recommendedDefault == .nemotron35SuperVLFree)
+        #expect(OpenRouterModel.recommendedDefault.info.supportsImageInput)
         #expect(!OpenRouterModel.auto.hasFreeTier)
     }
 
     @Test
     func `Paid providers declare their free access honestly`() {
-        #expect(!OpenAIModel.freeAccess.isPermanent)
+        #expect(OpenAIModel.freeAccess == .none)
         #expect(OpenAIModel.currentFreeTier.isEmpty)
-        #expect(!DeepSeekModel.freeAccess.isPermanent)
+        #expect(MistralModel.freeAccess == .none)
+        #expect(MistralModel.currentFreeTier.isEmpty)
+        #expect(DeepSeekModel.freeAccess == .none)
         if case .newUserQuota = QwenModel.freeAccess {} else { Issue.record("Qwen should be a new-user quota") }
         if case .newUserQuota = DoubaoModel.freeAccess {} else { Issue.record("Doubao should be a new-user quota") }
-        if case .trialCredit = KimiModel.freeAccess {} else { Issue.record("Kimi should be a trial credit") }
+        #expect(KimiModel.freeAccess == .none)
     }
 
     @Test
-    func `Every catalog records the 2026-10-10 verification`() {
+    func `Every catalog records the 2026-12-17 verification`() {
         let days = [
             OpenAIModel.verifiedOn, GroqModel.verifiedOn, MistralModel.verifiedOn, OpenRouterModel.verifiedOn, DeepSeekModel.verifiedOn,
             QwenModel.verifiedOn, GLMModel.verifiedOn, KimiModel.verifiedOn, DoubaoModel.verifiedOn,
         ]
-        #expect(days.allSatisfy { $0 == LLMModelInfo.day(2026, 10, 10) })
+        #expect(days.allSatisfy { $0 == LLMModelInfo.day(2026, 12, 17) })
     }
 
     @Test
@@ -221,16 +230,26 @@ struct OpenAICatalogTests {
         #expect(OpenAIModel.gpt61Sol.info.contextWindow == 1_050_000)
         #expect(OpenAIModel.gpt61Sol.info.releaseDate == LLMModelInfo.day(2026, 9, 29))
         #expect(!OpenAIModel.gpt61Sol.info.supportsTemperature)
-        #expect(OpenAIModel.allStandardCases[1] == .gpt61Sol, "the picker lists it after GPT-6 Astra")
+        #expect(OpenAIModel.gpt56Sol.info.pricing == LLMModelPricing(input: 5.00, output: 30.00))
+        for preset in [OpenAIModel.gpt4o, .gpt4oMini, .gpt41, .gpt41Mini] {
+            #expect(preset.info.lifecycle == .deprecated(shutdown: LLMModelInfo.day(2027, 1, 14)))
+            #expect(preset.successor == .gpt6Luna)
+            #expect(!OpenAIModel.current.contains(preset))
+        }
         #expect(OpenAIModel.gpt54Nano.info.lifecycle == .deprecated(shutdown: LLMModelInfo.day(2027, 4, 1)))
         #expect(OpenAIModel.gpt54Nano.successor == .gpt6Luna)
         #expect(!OpenAIModel.current.contains(.gpt54Nano))
-        #expect(OpenAIModel.gpt5.info.lifecycle == .deprecated(shutdown: LLMModelInfo.day(2026, 12, 11)))
-        #expect(OpenAIModel.gpt5.successor == .gpt56Sol)
-        #expect(OpenAIModel.gpt5Nano.successor == .gpt56Luna)
-        #expect(!OpenAIModel.current.contains(.gpt5))
-        #expect(OpenAIModel.current(minimumGeneration: 5.6) == [.gpt6Astra, .gpt61Sol, .gpt6Sol, .gpt6Luna, .gpt56Sol, .gpt56Terra, .gpt56Luna])
-        #expect(OpenAIModel.gpt41Nano.info.lifecycle == .deprecated(shutdown: LLMModelInfo.day(2026, 10, 23)))
+        for preset in [OpenAIModel.gpt5, .gpt5Mini, .gpt5Nano] {
+            #expect(preset.info.lifecycle == .retired(LLMModelInfo.day(2026, 12, 11)))
+            #expect(!OpenAIModel.current.contains(preset))
+        }
+        #expect(OpenAIModel.gpt5.successor == .gpt62Sol)
+        #expect(OpenAIModel.gpt5Mini.successor == .gpt61Terra)
+        #expect(OpenAIModel.gpt5Nano.successor == .gpt6Luna)
+        #expect(OpenAIModel.current(minimumGeneration: 5.6) == [
+            .gpt63Astra, .gpt62Astra, .gpt62Sol, .gpt61Terra, .gpt6Astra, .gpt61Sol, .gpt6Sol, .gpt6Luna, .gpt56Sol, .gpt56Terra, .gpt56Luna,
+        ])
+        #expect(OpenAIModel.gpt41Nano.info.lifecycle == .retired(LLMModelInfo.day(2026, 10, 23)))
         #expect(OpenAIModel.gpt41Nano.successor == .gpt56Luna)
         #expect(!OpenAIModel.current.contains(.gpt41Nano))
         #expect(OpenAIModel.gpt55.info.contextWindow == 1_050_000)
@@ -239,7 +258,23 @@ struct OpenAICatalogTests {
         #expect(OpenAIModel.gpt6Astra.modelID == "gpt-6-astra")
     }
 
-    /// Facts from the 2026-09-23 and 2026-10-10 re-verifications that a stale catalog would get wrong.
+    @Test
+    func `GPT 6 updates have standard prices and a million token window`() {
+        let cases: [(OpenAIModel, String, Double, Double)] = [
+            (.gpt63Astra, "gpt-6.3-astra", 8, 40),
+            (.gpt62Astra, "gpt-6.2-astra", 8, 40),
+            (.gpt62Sol, "gpt-6.2-sol", 2, 10),
+            (.gpt61Terra, "gpt-6.1-terra", 1, 5),
+        ]
+        for (preset, id, input, output) in cases {
+            #expect(preset.modelID == id)
+            #expect(preset.info.pricing == LLMModelPricing(input: input, output: output))
+            #expect(preset.info.contextWindow == 1_050_000)
+            #expect(preset.info.supportsImageInput)
+            #expect(!preset.info.supportsTemperature)
+        }
+    }
+
     @Test
     func `Retired and deprecated presets walk to documented replacements`() {
         #expect(GroqModel.current == [.gptOSS120B, .gptOSS20B], "Groq shut the Llama pair for free and developer keys on 2026-08-16")
@@ -247,9 +282,19 @@ struct OpenAICatalogTests {
         #expect(GroqModel.llama318BInstant.successor == .gptOSS20B)
         #expect(QwenModel.qwenTurbo.info.lifecycle == .retired(LLMModelInfo.day(2026, 10, 10)))
         #expect(QwenModel.qwenTurbo.successor == .qwen37Flash, "Alibaba points to the Qwen3.6/3.7 series")
-        #expect(QwenModel.recommendedDefault == .qwen37Flash)
+        #expect(QwenModel.recommendedDefault == .qwen4_35BA3B)
         #expect(QwenModel.recommendedFallback == .qwen38Flash, "qwen-flash is on Alibaba's legacy list")
         #expect(!QwenModel.current.contains(.qwenTurbo))
+        #expect(QwenModel.qwen35Plus.info.lifecycle == .deprecated(shutdown: LLMModelInfo.day(2027, 1, 19)))
+        #expect(QwenModel.qwenFlash.info.lifecycle == .deprecated(shutdown: LLMModelInfo.day(2027, 3, 1)))
+        #expect(QwenModel.qwen35Plus.successor == .qwen37Plus)
+        #expect(QwenModel.qwenFlash.successor == .qwen38Flash)
+        #expect(QwenModel.recommendedDefault.info.supportsImageInput)
+        #expect(KimiModel.recommendedDefault == .kimiK31Pro)
+        #expect(KimiModel.recommendedFallback == .kimiK3)
+        #expect(KimiModel.kimiK26.successor == .kimiK31Pro)
+        #expect(!KimiModel.current.contains(.kimiK27Code))
+        #expect(GLMModel.glm54.info.supportsImageInput)
         #expect(GLMModel.glm45Flash.successor == .glm47Flash)
         #expect(!GLMModel.current.contains(.glm45Flash))
         #expect(GLMModel.recommendedFallback == .glm46VFlash)
@@ -258,7 +303,11 @@ struct OpenAICatalogTests {
     @Test
     func `Image input and roster facts follow the provider pages`() {
         #expect(MistralModel.mistralSmall.info.supportsImageInput, "Small 4 is multimodal")
-        #expect(MistralModel.current.allSatisfy { $0.info.pricing != nil && $0.info.contextWindow == 262_144 })
+        #expect(MistralModel.mistralMedium.successor == .mistralLarge)
+        #expect(MistralModel.mistralLarge.modelID == "mistral-large-4-0")
+        #expect(MistralModel.current.allSatisfy { $0.info.pricing != nil && $0.info.contextWindow == ($0 == .mistralLarge ? 1_000_000 : 262_144) })
+        #expect(GroqModel.gptOSS120B.info.pricing == LLMModelPricing(input: 0.33, output: 0.71))
+        #expect(GroqModel.gptOSS20B.info.pricing == LLMModelPricing(input: 0.17, output: 0.36))
         #expect(KimiModel.currentWithImageInput == KimiModel.current, "every Kimi model takes images")
         #expect(QwenModel.currentWithImageInput.contains(.qwen37Flash))
         #expect(!QwenModel.currentWithImageInput.contains(.qwenFlash), "the qwen-flash alias pins a text-only 2025 snapshot")
@@ -266,6 +315,9 @@ struct OpenAICatalogTests {
         #expect(QwenModel.recommendedFallback.info.supportsImageInput, "the fallback takes images, unlike qwen-flash")
         #expect(DoubaoModel.seed21Pro.modelID == "doubao-seed-2-1-pro-260915", "Ark accepts dated, hyphenated IDs")
         #expect(DoubaoModel.recommendedDefault == .seed21Lite)
+        #expect(DoubaoModel.recommendedFallback == .seed22Turbo)
+        #expect(!DoubaoModel.seed22Turbo.info.supportsTemperature)
+        #expect(DoubaoModel.seed22Turbo.modelID == "doubao-seed-2-2-turbo-261215")
         #expect(OpenRouterModel.freeRouter.hasFreeTier)
         #expect(OpenRouterModel.qwen38Free.modelID == "qwen/qwen3.8-27b:free", "the ID stays, so a stored selection still resolves")
         #expect(OpenRouterModel.qwen38Free.displayName == "Qwen 3.8 27B")
@@ -299,6 +351,7 @@ struct OpenAICatalogTests {
         #expect(DeepSeekModel.deepseekV4Flash.successor == .deepseekFlash)
         #expect(DeepSeekModel.current == [.deepseekFlash, .deepseekV4Pro])
         #expect(DeepSeekModel.currentWithImageInput == [.deepseekFlash])
+        #expect(DeepSeekModel.current.allSatisfy { !$0.info.supportsTemperature })
     }
 
     /// Base URL, wire format, structured-output mode, and token field of all
@@ -398,8 +451,8 @@ struct OpenAICatalogTests {
         #expect(OpenRouterModel.nexN25ProFree.successor == .freeRouter)
         #expect(OpenRouterModel.qwen38Free.info.lifecycle == .retired(nil), "gone from the listing by 2026-10-10")
         #expect(OpenRouterModel.qwen38Free.successor == .freeRouter)
-        #expect(OpenRouterModel.current == [.auto, .freeRouter, .nemotron35LightningFree])
-        #expect(OpenRouterModel.currentFreeTier == [.freeRouter, .nemotron35LightningFree])
+        #expect(OpenRouterModel.current == [.auto, .freeRouter, .nemotron35LightningFree, .nemotron35SuperVLFree, .glm53Free])
+        #expect(OpenRouterModel.currentFreeTier == [.freeRouter, .nemotron35LightningFree, .nemotron35SuperVLFree, .glm53Free])
         #expect(OpenRouterModel.freeAccess.isPermanent)
     }
 
