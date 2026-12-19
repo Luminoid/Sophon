@@ -84,20 +84,65 @@ struct LLMSupportedProviderTests {
         check(.kimiInternational, KimiModel.self, "kimi-new-global")
     }
 
+    @Test
+    func `Feed names only label eligible new IDs and leave typed selections unchanged`() throws {
+        let snapshot = try LLMModelFeed.Snapshot(data: Data("""
+        {
+          "schemaVersion": 1, "revision": 2,
+          "providers": {"gemini": ["gemini-helium", "gemini-2.5-pro", "gpt-wrong", "gemini-new", "gemini-unnamed"]},
+          "displayNames": {"gemini": {
+            "gemini-helium": "Override", "gemini-2.5-pro": "Retired", "gpt-wrong": "Wrong provider", "gemini-new": "Gemini New"
+          }}
+        }
+        """.utf8))
+        let provider = LLMSupportedProvider.gemini
+        let models = provider.models(from: snapshot)
+        #expect(provider.models(for: GeminiModel.self, from: snapshot) == GeminiModel.current + [.custom("gemini-new"), .custom("gemini-unnamed")])
+        #expect(models.dropLast(2) == GeminiModel.current.map(\.info)[...])
+        let added = try #require(models.first { $0.modelID == "gemini-new" })
+        #expect(added.displayName == "Gemini New")
+        #expect(added.storageKey == "custom")
+        #expect(!added.supportsTemperature)
+        #expect(added.pricing == nil)
+        #expect(models.last == LLMModelInfo.custom("gemini-unnamed"))
+    }
+
+    @Test
+    func `The same ID can have different names in each region`() throws {
+        let snapshot = try LLMModelFeed.Snapshot(data: Data("""
+        {
+          "schemaVersion": 1, "revision": 2,
+          "providers": {"glm.china": ["glm-new"], "glm.international": ["glm-new"]},
+          "displayNames": {"glm.china": {"glm-new": "新模型"}, "glm.international": {"glm-new": "New Model"}}
+        }
+        """.utf8))
+        #expect(LLMSupportedProvider.glmChina.models(from: snapshot).last?.displayName == "新模型")
+        #expect(LLMSupportedProvider.glmInternational.models(from: snapshot).last?.displayName == "New Model")
+    }
+
     #if os(macOS)
         @Test
         func `The distributed JSON contains only importable providers and models`() throws {
-            struct File: Decodable {
+            // A reader predating display names must still decode the entire ID list.
+            struct LegacyFile: Decodable {
+                let schemaVersion: Int
+                let revision: Int
                 let providers: [String: [String]]
             }
             let root = URL(filePath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
             let data = try Data(contentsOf: root.appending(path: "Catalog/models.json"))
-            let file = try JSONDecoder().decode(File.self, from: data)
+            let file = try JSONDecoder().decode(LegacyFile.self, from: data)
             let snapshot = try LLMModelFeed.Snapshot(data: data)
+            #expect(file.schemaVersion == 1)
+            #expect(file.revision == snapshot.revision)
             #expect(Set(file.providers.keys) == Set(LLMSupportedProvider.allCases.map(\.rawValue)))
             for provider in LLMSupportedProvider.allCases {
                 let listed = try #require(file.providers[provider.rawValue])
                 #expect(Set(listed) == Set(provider.models(from: snapshot).map(\.modelID)))
+                let names = try #require(snapshot.displayNames[provider.rawValue])
+                for model in provider.models() {
+                    #expect(names[model.modelID] == model.displayName, "\(provider.rawValue) / \(model.modelID)")
+                }
             }
         }
     #endif

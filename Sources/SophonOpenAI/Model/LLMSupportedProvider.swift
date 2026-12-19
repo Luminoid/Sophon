@@ -54,16 +54,21 @@ public enum LLMSupportedProvider: String, CaseIterable, Sendable {
     }
 
     /// Current presets plus compatible additions for this endpoint only.
-    /// Use these values directly in the model picker for a typed client.
+    /// Use these values for typed selections. For feed display names, use `models(from:)`.
     public func models<Model: LLMModelPreset>(for type: Model.Type, from snapshot: LLMModelFeed.Snapshot? = nil) -> [Model] {
         guard supports(type) else { return [] }
         return type.current + (snapshot?.additions(for: type, provider: rawValue) ?? [])
     }
 
-    /// Model details for a picker that shows multiple supported providers.
+    /// Model details for a picker. Only validated additions can take a name
+    /// from the feed. Built-in names always win, and unnamed IDs show as-is.
     public func models(from snapshot: LLMModelFeed.Snapshot? = nil) -> [LLMModelInfo] {
         func details(_ type: (some LLMModelPreset).Type) -> [LLMModelInfo] {
-            models(for: type, from: snapshot).map(\.info)
+            let names = snapshot?.displayNames[rawValue]
+            return models(for: type, from: snapshot).map { model in
+                guard model.isCustom, let name = names?[model.modelID] else { return model.info }
+                return .custom(model.modelID, displayName: name)
+            }
         }
         return details(catalog.type)
     }

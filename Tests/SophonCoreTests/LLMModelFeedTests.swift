@@ -11,7 +11,10 @@ import Testing
 @Suite(.serialized)
 struct LLMModelFeedTests {
     private static let host = "model-feed.test.invalid"
-    private static let valid = #"{"schemaVersion":1,"revision":2,"providers":{"demo":["org/model-v2:free"],"demo.china":["other"]}}"#
+    private static let valid = """
+    {"schemaVersion":1,"revision":2,"providers":{"demo":["org/model-v2:free"],"demo.china":["other"]},
+     "displayNames":{"demo":{"org/model-v2:free":"Example Model"}}}
+    """
 
     #if os(macOS)
         @Test
@@ -38,6 +41,24 @@ struct LLMModelFeedTests {
     }
 
     @Test
+    func `Names must belong to the same list and be safe single line titles`() throws {
+        let valid = Self.valid
+        let snapshot = try LLMModelFeed.Snapshot(data: Data(valid.utf8))
+        #expect(snapshot.displayNames["demo"]?["org/model-v2:free"] == "Example Model")
+        for invalid in [
+            valid.replacing(#""displayNames":{"demo""#, with: #""displayNames":{"unknown""#),
+            valid.replacing(#""org/model-v2:free":"Example Model""#, with: #""other":"Wrong region""#),
+            valid.replacing("Example Model", with: ""),
+            valid.replacing("Example Model", with: " padded "),
+            valid.replacing("Example Model", with: #"Two\nlines"#),
+            valid.replacing("Example Model", with: "Hidden\u{202E}text"),
+            valid.replacing("Example Model", with: String(repeating: "a", count: 257)),
+        ] {
+            #expect(throws: LLMModelFeed.Failure.invalidCatalog) { try LLMModelFeed.Snapshot(data: Data(invalid.utf8)) }
+        }
+    }
+
+    @Test
     func `Refresh sends no credentials and preserves the last good cache on failure`() async throws {
         let url = try #require(URL(string: "https://\(Self.host)/models.json"))
         let cache = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
@@ -50,6 +71,7 @@ struct LLMModelFeedTests {
             .init(statusCode: 200, json: Self.valid),
             .init(statusCode: 200, json: Self.valid.replacing("revision\":2", with: "revision\":1")),
             .init(statusCode: 200, json: Self.valid.replacing("other", with: "changed")),
+            .init(statusCode: 200, json: Self.valid.replacing("Example Model", with: "Changed Name")),
             .init(statusCode: 200, json: "{}"),
             .init(statusCode: 404, json: Self.valid),
             .init(statusCode: 200, body: Data(repeating: 32, count: 262_145)),
@@ -62,7 +84,7 @@ struct LLMModelFeedTests {
         let snapshot = try await feed.refresh()
         #expect(snapshot.revision == 2)
         #expect(try await feed.refresh() == snapshot)
-        for failure in [LLMModelFeed.Failure.staleRevision, .staleRevision, .invalidCatalog, .httpStatus(404), .tooLarge] {
+        for failure in [LLMModelFeed.Failure.staleRevision, .staleRevision, .staleRevision, .invalidCatalog, .httpStatus(404), .tooLarge] {
             await #expect(throws: failure) { try await feed.refresh() }
         }
         await #expect(throws: URLError.self) { try await feed.refresh() }

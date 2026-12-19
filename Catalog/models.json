@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "revision": 2026121901,
+  "revision": 2026121902,
   "providers": {
     "gemini": [
       "gemini-3.1-pro-preview",
@@ -79,5 +79,84 @@
       "doubao-seed-2-1-turbo-260628",
       "doubao-seed-2-1-lite-260915"
     ]
+  },
+  "displayNames": {
+    "gemini": {
+      "gemini-3.1-pro-preview": "Gemini 3.1 Pro (Preview)",
+      "gemini-3.5-flash-lite": "Gemini 3.5 Flash-Lite",
+      "gemini-3.6-flash": "Gemini 3.6 Flash",
+      "gemini-3.8-flash": "Gemini 3.8 Flash",
+      "gemini-4-carbon": "Gemini 4 Carbon",
+      "gemini-4-hydrogen": "Gemini 4 Hydrogen",
+      "gemini-4-neon": "Gemini 4 Neon",
+      "gemini-helium": "Gemini Helium"
+    },
+    "openAI": {
+      "gpt-6.3-astra": "GPT-6.3 Astra",
+      "gpt-6.2-astra": "GPT-6.2 Astra",
+      "gpt-6.2-sol": "GPT-6.2 Sol",
+      "gpt-6.1-terra": "GPT-6.1 Terra",
+      "gpt-6-astra": "GPT-6 Astra",
+      "gpt-6.1-sol": "GPT-6.1 Sol",
+      "gpt-6-sol": "GPT-6 Sol",
+      "gpt-6-luna": "GPT-6 Luna",
+      "gpt-5.6-sol": "GPT-5.6 Sol",
+      "gpt-5.6-terra": "GPT-5.6 Terra",
+      "gpt-5.6-luna": "GPT-5.6 Luna",
+      "gpt-5.5": "GPT-5.5",
+      "gpt-5.4": "GPT-5.4",
+      "gpt-5.4-mini": "GPT-5.4 mini"
+    },
+    "groq": {
+      "openai/gpt-oss-120b": "GPT-OSS 120B",
+      "openai/gpt-oss-20b": "GPT-OSS 20B"
+    },
+    "deepSeek": {
+      "deepseek-flash": "DeepSeek V4.1 Flash",
+      "deepseek-v4-pro": "DeepSeek V4 Pro"
+    },
+    "glm.china": {
+      "glm-5.4": "GLM-5.4",
+      "glm-5.3": "GLM-5.3",
+      "glm-5.3-flash": "GLM-5.3 Flash",
+      "glm-5.3-flashx": "GLM-5.3 FlashX",
+      "glm-5.2": "GLM-5.2",
+      "glm-4.7": "GLM-4.7",
+      "glm-4.7-flashx": "GLM-4.7 FlashX",
+      "glm-4.7-flash": "GLM-4.7 Flash",
+      "glm-4.6v": "GLM-4.6V",
+      "glm-4.6v-flashx": "GLM-4.6V FlashX",
+      "glm-4.6v-flash": "GLM-4.6V Flash"
+    },
+    "glm.international": {
+      "glm-5.4": "GLM-5.4",
+      "glm-5.3": "GLM-5.3",
+      "glm-5.3-flash": "GLM-5.3 Flash",
+      "glm-5.3-flashx": "GLM-5.3 FlashX",
+      "glm-5.2": "GLM-5.2",
+      "glm-4.7": "GLM-4.7",
+      "glm-4.7-flashx": "GLM-4.7 FlashX",
+      "glm-4.7-flash": "GLM-4.7 Flash",
+      "glm-4.6v": "GLM-4.6V",
+      "glm-4.6v-flashx": "GLM-4.6V FlashX",
+      "glm-4.6v-flash": "GLM-4.6V Flash"
+    },
+    "kimi.china": {
+      "kimi-k3.1-pro": "Kimi K3.1 Pro",
+      "kimi-k3.1-pro-highspeed": "Kimi K3.1 Pro (high speed)",
+      "kimi-k3": "Kimi K3"
+    },
+    "kimi.international": {
+      "kimi-k3.1-pro": "Kimi K3.1 Pro",
+      "kimi-k3.1-pro-highspeed": "Kimi K3.1 Pro (high speed)",
+      "kimi-k3": "Kimi K3"
+    },
+    "doubao": {
+      "doubao-seed-2-2-turbo-261215": "Doubao Seed 2.2 Turbo",
+      "doubao-seed-evolving": "Doubao Seed Evolving",
+      "doubao-seed-2-1-pro-260915": "Doubao Seed 2.1 Pro",
+      "doubao-seed-2-1-turbo-260628": "Doubao Seed 2.1 Turbo",
+      "doubao-seed-2-1-lite-260915": "Doubao Seed 2.1 Lite"
+    }
   }
 }

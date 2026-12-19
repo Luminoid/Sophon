@@ -5,7 +5,7 @@
 
 import Foundation
 
-/// A data-only catalog of extra model IDs. Keep one feed per cache
+/// A data-only catalog of extra model IDs and optional display names. Keep one feed per cache
 /// file. Only `refresh()` contacts the host, with no provider credentials.
 public actor LLMModelFeed {
     public enum Failure: Error, Equatable {
@@ -21,6 +21,7 @@ public actor LLMModelFeed {
     public struct Snapshot: Sendable, Equatable {
         public let revision: Int
         private let providers: [String: [String]]
+        package let displayNames: [String: [String: String]]
 
         /// Validates a v1 JSON document, including feeds distributed by the app itself.
         public init(data: Data) throws {
@@ -34,8 +35,23 @@ public actor LLMModelFeed {
                     throw Failure.invalidCatalog
                 }
             }
+            let names = document.displayNames ?? [:]
+            for (key, labels) in names {
+                guard let ids = document.providers[key], Set(labels.keys).isSubset(of: ids),
+                      labels.values.allSatisfy(Self.isValidDisplayName) else {
+                    throw Failure.invalidCatalog
+                }
+            }
             revision = document.revision
             providers = document.providers
+            displayNames = names
+        }
+
+        /// Keep picker titles on one line and reject invisible formatting controls.
+        private static func isValidDisplayName(_ name: String) -> Bool {
+            (1 ... 256).contains(name.utf8.count)
+                && name == name.trimmingCharacters(in: .whitespacesAndNewlines)
+                && name.rangeOfCharacter(from: .controlCharacters.union(.newlines)) == nil
         }
 
         /// Provider modules check the model type and endpoint before exposing
@@ -56,6 +72,7 @@ public actor LLMModelFeed {
         let schemaVersion: Int
         let revision: Int
         let providers: [String: [String]]
+        let displayNames: [String: [String: String]]?
     }
 
     private struct Cache: Codable {

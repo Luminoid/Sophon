@@ -197,28 +197,33 @@ let feed = LLMModelFeed(
 
 // On launch, restore local choices without a request.
 let previous = await feed.cached()
-let cachedChoices = provider.models(for: GLMModel.self, from: previous)
+let cachedChoices = provider.models(from: previous)
 
 // In the refresh action, keep the previous choices if the download fails.
 let snapshot = try await feed.refresh()
-let refreshedChoices = provider.models(for: GLMModel.self, from: snapshot)
+let refreshedChoices = provider.models(from: snapshot)
 ```
+
+Use `provider.models(from:)` for the picker. Show `displayName` and save `modelID`. When restoring a selection or refreshing the list, find the matching ID in the active provider's choices to update the button title. Fall back to the stored model's own display name if the cache disappears. The typed `models(for:from:)` API still returns presets and `.custom(id)` values.
 
 For a picker with a narrower roster, append only `snapshot.additions(for: GLMModel.self, provider: provider.rawValue)` after checking each new model’s pricing and capabilities. New IDs use `.custom` and omit temperature. The feed cannot change selections, install code, or set endpoints or defaults.
 
-To add a compatible model, edit the list for its region and increment `revision`. A minimal file looks like this.
+To add a compatible model, edit the list for its region. Include its name in the optional `displayNames` map. Increment `revision` for every change, including a name correction.
 
 ```json
 {
   "schemaVersion": 1,
   "revision": 1,
   "providers": {
-    "deepSeek": ["deepseek-flash"],
-    "glm.china": ["glm-5.3-flash"],
-    "kimi.international": ["kimi-k3.1-pro"]
+    "gemini": ["gemini-helium"]
+  },
+  "displayNames": {
+    "gemini": { "gemini-helium": "Gemini Helium" }
   }
 }
 ```
+
+An app that understands display names can show **Gemini Helium** even if it shipped before that preset. Older readers ignore the extra field and show `gemini-helium` for a downloaded ID. Built-in names always win. A missing name falls back to the ID.
 
 The same import rules apply to downloads and older caches. Use these exact keys and model ID prefixes.
 
@@ -234,6 +239,7 @@ The same import rules apply to downloads and older caches. Use these exact keys 
 
 - Use a nonempty suffix without slashes or colons. Imports skip every compiled ID, including hidden or retired presets.
 - The feed accepts up to 256 KiB and 256 unique IDs per provider. IDs are at most 256 ASCII characters using letters, digits and `-./:_~`. Each path component must have a name other than `.` or `..`.
+- Each display name must match an ID in the same provider list. Use 1 to 256 UTF-8 bytes on one line, without surrounding whitespace or control characters.
 - A failed download, invalid file, older revision or conflicting reuse of a revision leaves the last good cache intact. The feed trusts the HTTPS host and its maintainers. It sends no provider keys or prompts.
 - Changes to supported providers, endpoints, request formats, preset metadata, defaults and retirement rules still ship in the app.
 

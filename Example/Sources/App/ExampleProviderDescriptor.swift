@@ -297,7 +297,8 @@ struct ExampleProviderDescriptor {
     ) {
         let store = client.modelStore
         self.title = title ?? client.providerDisplayName
-        isSupported = LLMSupportedProvider(rawValue: catalogKey)?.supports(Client.Model.self) == true
+        let provider = LLMSupportedProvider(rawValue: catalogKey)
+        isSupported = provider?.supports(Client.Model.self) == true
         self.client = client
         configuration = client.configuration
         freeAccess = client.freeAccess
@@ -315,12 +316,17 @@ struct ExampleProviderDescriptor {
             return requestID == id || LLMModelID.isSafeForSelection(requestID)
         }
         canSelectCustomModel = isSafe
+        func catalogNames() -> [String: String] {
+            guard let provider, provider.supports(Client.Model.self), let snapshot = ExampleProviders.catalog else { return [:] }
+            return Dictionary(uniqueKeysWithValues: provider.models(from: snapshot).map { ($0.modelID, $0.displayName) })
+        }
         modelOptions = {
             let current = store.current
             let additions = ExampleProviders.catalog?.additions(for: Client.Model.self, provider: catalogKey) ?? []
+            let names = additions.isEmpty ? [:] : catalogNames()
             return (store.availableModels + additions.filter { isSafe($0.modelID) }).map { model in
                 let subtitle = model.isCustom ? "From GitHub · Check pricing and capabilities before use" : ExampleModelOption.subtitle(for: model.info)
-                return ExampleModelOption(title: model.displayName, subtitle: subtitle, isSelected: model == current) {
+                return ExampleModelOption(title: names[model.modelID] ?? model.displayName, subtitle: subtitle, isSelected: model == current) {
                     store.select(model)
                 }
             }
@@ -330,7 +336,10 @@ struct ExampleProviderDescriptor {
             store.select(Client.Model.custom(id))
             return true
         }
-        currentModelName = { store.current.displayName }
+        currentModelName = {
+            let current = store.current
+            return current.isCustom ? catalogNames()[current.modelID] ?? current.displayName : current.displayName
+        }
         readLogModelID = {
             let model = store.current
             return model.isCustom ? "custom" : model.modelID

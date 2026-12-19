@@ -8,6 +8,8 @@ One client for OpenAI's Responses API and every OpenAI-compatible endpoint.
 
 Use ``LLMSupportedProvider`` for app catalog imports. Its cases cover Gemini, OpenAI, Groq, DeepSeek, Doubao and both regions of GLM and Kimi. Each case supplies current models with optional additions from a cached or refreshed `LLMModelFeed` snapshot. Gemini uses `GeminiAPIClient` and returns nil for its OpenAI-compatible endpoint.
 
+For a picker, use `models(from:)` to get display names from the snapshot for models added after the app shipped. Match the selected model by `modelID` after each refresh. Presets keep their built-in names.
+
 ## Topics
 
 ### Client

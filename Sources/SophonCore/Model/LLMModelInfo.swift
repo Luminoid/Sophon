@@ -154,9 +154,14 @@ public struct LLMModelInfo: Sendable, Hashable {
     /// so clients treat it as current, paid, image-capable, and skip sampling
     /// parameters the model might reject.
     public static func custom(_ modelID: String) -> Self {
+        custom(modelID, displayName: modelID)
+    }
+
+    /// A feed supplies only a title. Keep the same defaults as a pasted ID.
+    package static func custom(_ modelID: String, displayName: String) -> Self {
         Self(
             modelID: modelID,
-            displayName: modelID,
+            displayName: displayName,
             storageKey: "custom",
             lifecycle: .current,
             tier: .paid,
