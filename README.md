@@ -161,6 +161,10 @@ Use `LLMModelID.isSafeForSelection(_:)` before saving a custom ID. The model sto
 
 Sophon recommends Gemini 3.8 Flash, GPT-6 Luna, Claude Sonnet 5.5, Groq GPT-OSS 120B, Mistral Small 4, OpenRouter Nemotron 3.5 Super VL, DeepSeek V4.1 Flash, Qwen 4 35B A3B, GLM-4.7 Flash, Kimi K3.1 Pro, and Doubao Seed 2.1 Lite. Providers with a permanent free tier start on a free model. OpenRouter’s fallback is the paid `openrouter/auto` router because its free roster rotates.
 
+Choose `GeminiModel.geminiHelium` for [Gemini Helium](https://aistudio.google.com/docs/changelog#12-18-2026). Its API ID is `gemini-helium` and it appears in the Gemini 4 generation filter. The [Mistral 5 previews](https://mistral.ai/news/mistral-5/) are available as `MistralModel.mistral5Nano` and `MistralModel.mistral5Flash`.
+
+`LLMModelPricing` gives the base input and output rates per million tokens. Long prompts, caching and regional pricing can change the bill. On OpenAI's Responses API, Sophon sends system text as top-level `instructions`. [GPT-6.2 and later](https://developers.openai.com/api/docs/guides/prompt-caching) bill those tokens at the uncached rate even when other input is reused.
+
 ## Importing supported models
 
 Use `LLMSupportedProvider.allCases` in an app’s provider picker. Apps can import Gemini, OpenAI, Groq, DeepSeek, Doubao and both the China and international regions of GLM and Kimi. Each endpoint has a separate feed key. Use that key to keep credentials and saved choices separate across regions.
@@ -235,12 +239,12 @@ The same import rules apply to downloads and older caches. Use these exact keys 
 
 ## Free access
 
-The catalogs describe access for users who bring their own API keys. These terms were checked on 2026-12-17.
+The catalogs describe access for users who bring their own API keys. Each catalog's `verifiedOn` records when its terms were last checked.
 
 | Provider | Free access | Notes |
 |----------|-------------|-------|
-| [Gemini](https://aistudio.google.com/docs/pricing) | Permanent free tier | Gemini 4 Hydrogen and current 3.x Flash and Flash-Lite models have free quotas. Carbon, Neon and 3.1 Pro require billing. |
-| [Groq](https://console.groq.com/docs/rate-limits) | Permanent free plan | GPT-OSS models have limits of 10 requests per minute, 100 per day and 200K tokens per day. |
+| [Gemini](https://aistudio.google.com/docs/pricing) | Permanent free tier | Helium, Hydrogen and current 3.x Flash and Flash-Lite models have free quotas. Carbon, Neon and 3.1 Pro require billing. |
+| [Groq](https://console.groq.com/docs/rate-limits) | Permanent free plan | GPT-OSS 20B and 120B each allow 10 requests and 8K tokens per minute, 100 requests and 200K tokens per day. |
 | [OpenRouter](https://openrouter.ai/docs/api/reference/limits) | Permanent free models | The rotating `:free` roster allows 20 requests per minute and 50 per day, rising to 1,000 per day after $10 in lifetime credit purchases. |
 | [GLM](https://docs.z.ai/guides/overview/pricing) | Permanent free models | Both sites offer glm-4.7-flash and glm-4.6v-flash. |
 | [Qwen](https://www.alibabacloud.com/help/en/model-studio/model-pricing) | New-user quota | Eligible models receive 1M tokens for 90 days in Beijing and Singapore. |

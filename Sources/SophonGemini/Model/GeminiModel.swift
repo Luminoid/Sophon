@@ -28,6 +28,7 @@ public enum GeminiModel: LLMModelPreset {
     case gemini4Carbon
     case gemini4Hydrogen
     case gemini4Neon
+    case geminiHelium
     case custom(String)
 
     /// Where the user gets an API key, for settings hints.

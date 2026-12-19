@@ -3,7 +3,7 @@
 //  SophonOpenAI
 //
 //  Groq catalog. Verified against console.groq.com/docs (models, rate
-//  limits, deprecations) on 2026-12-17: the two gpt-oss production models are
+//  limits, deprecations) on 2026-12-19: the two gpt-oss production models are
 //  on the free plan (gpt-oss-120b at 10 RPM, 100 RPD, 200K TPD). The Llama
 //  pair was shut down for free and developer keys on 2026-08-16 (enterprise
 //  contracts excepted) and stays only so stored selections walk to gpt-oss;
@@ -19,13 +19,12 @@ import SophonCore
 public extension GroqModel {
     static let allStandardCases: [Self] = [.gptOSS120B, .gptOSS20B, .llama3370BVersatile, .llama318BInstant]
     /// The day this catalog was last checked against the provider's pages.
-    static let verifiedOn = LLMModelInfo.day(2026, 12, 17)
+    static let verifiedOn = LLMModelInfo.day(2026, 12, 19)
     static let recommendedDefault: Self = .gptOSS120B
     static let recommendedFallback: Self = .gptOSS20B
 
     static let freeAccess: LLMProviderFreeAccess = .permanentTier(
-        note: "Free plan on every production model (for example gpt-oss-120b at 10 requests and 8K tokens per minute, 100 requests and 200K tokens per day); "
-            + "a payment method is needed only to upgrade to the Developer tier."
+        note: "The free plan covers GPT-OSS 20B and 120B. Each allows 10 requests and 8K tokens per minute, 100 requests and 200K tokens per day."
     )
 
     private static let contextWindow = 131_072

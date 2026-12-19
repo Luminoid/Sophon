@@ -13,6 +13,8 @@ import SophonCore
 
 /// Mistral presets.
 public enum MistralModel: OpenAICompatibleModel {
+    case mistral5Nano
+    case mistral5Flash
     case mistralMedium
     case mistralSmall
     case mistralLarge

@@ -42,8 +42,8 @@ struct OpenAICatalogTests {
 
     private static func isPreset(_ model: MistralModel) -> Bool {
         switch model {
-        case .mistralMedium, .mistralSmall, .mistralLarge, .ministral14B, .ministral8B,
-             .ministral3B:
+        case .mistral5Nano, .mistral5Flash, .mistralMedium, .mistralSmall, .mistralLarge,
+             .ministral14B, .ministral8B, .ministral3B:
             true
         case .custom:
             false
@@ -141,10 +141,11 @@ struct OpenAICatalogTests {
         #expect(GroqModel.allStandardCases.map(\.storageKey) == [
             "gptOSS120B", "gptOSS20B", "llama3370BVersatile", "llama318BInstant",
         ])
-        #expect(MistralModel.allStandardCases.map(\.storageKey) == [
+        let mistralKeys = [
             "mistralMedium", "mistralSmall", "mistralLarge", "ministral14B", "ministral8B",
-            "ministral3B",
-        ])
+            "ministral3B", "mistral5Nano", "mistral5Flash",
+        ]
+        #expect(MistralModel.allStandardCases.map(\.storageKey).sorted() == mistralKeys.sorted())
         let openRouterKeys = [
             "auto", "freeRouter", "nemotron35LightningFree", "nexN25ProFree", "qwen38Free", "nemotron35SuperVLFree", "glm53Free",
         ]
@@ -213,12 +214,14 @@ struct OpenAICatalogTests {
     }
 
     @Test
-    func `Every catalog records the 2026-12-17 verification`() {
-        let days = [
-            OpenAIModel.verifiedOn, GroqModel.verifiedOn, MistralModel.verifiedOn, OpenRouterModel.verifiedOn, DeepSeekModel.verifiedOn,
-            QwenModel.verifiedOn, GLMModel.verifiedOn, KimiModel.verifiedOn, DoubaoModel.verifiedOn,
+    func `Each catalog records its last verification date`() {
+        let december17 = [
+            OpenAIModel.verifiedOn, OpenRouterModel.verifiedOn, DeepSeekModel.verifiedOn,
+            GLMModel.verifiedOn, KimiModel.verifiedOn, DoubaoModel.verifiedOn,
         ]
-        #expect(days.allSatisfy { $0 == LLMModelInfo.day(2026, 12, 17) })
+        let december19 = [GroqModel.verifiedOn, MistralModel.verifiedOn, QwenModel.verifiedOn]
+        #expect(december17.allSatisfy { $0 == LLMModelInfo.day(2026, 12, 17) })
+        #expect(december19.allSatisfy { $0 == LLMModelInfo.day(2026, 12, 19) })
     }
 
     @Test
@@ -287,7 +290,8 @@ struct OpenAICatalogTests {
         #expect(!QwenModel.current.contains(.qwenTurbo))
         #expect(QwenModel.qwen35Plus.info.lifecycle == .deprecated(shutdown: LLMModelInfo.day(2027, 1, 19)))
         #expect(QwenModel.qwenFlash.info.lifecycle == .deprecated(shutdown: LLMModelInfo.day(2027, 3, 1)))
-        #expect(QwenModel.qwen35Plus.successor == .qwen37Plus)
+        #expect(QwenModel.qwen35Plus.successor == .qwen38Flash)
+        #expect(QwenModel.qwenPlus.successor == .qwen37Plus)
         #expect(QwenModel.qwenFlash.successor == .qwen38Flash)
         #expect(QwenModel.recommendedDefault.info.supportsImageInput)
         #expect(KimiModel.recommendedDefault == .kimiK31Pro)
@@ -301,11 +305,37 @@ struct OpenAICatalogTests {
     }
 
     @Test
+    func `Mistral 5 previews are paid multimodal presets with versioned IDs`() {
+        let cases: [(MistralModel, String, Double, Double)] = [
+            (.mistral5Nano, "mistral-5-0-nano", 0.105, 0.30),
+            (.mistral5Flash, "mistral-5-0-flash", 0.21, 0.60),
+        ]
+        #expect(MistralModel.recommendedDefault == .mistralSmall)
+        #expect(MistralModel.recommendedFallback == .ministral8B)
+        #expect(MistralModel.current(minimumGeneration: 5) == [.mistral5Nano, .mistral5Flash])
+        for (preset, id, input, output) in cases {
+            let info = preset.info
+            #expect(info.modelID == id)
+            #expect(info.tier == .paid)
+            #expect(info.generation == 5.0)
+            #expect(info.releaseDate == LLMModelInfo.day(2026, 12, 17))
+            #expect(info.pricing == LLMModelPricing(input: input, output: output))
+            #expect(info.contextWindow == 1_000_000)
+            #expect(info.supportsImageInput)
+            #expect(info.supportsTemperature)
+        }
+    }
+
+    @Test
     func `Image input and roster facts follow the provider pages`() {
         #expect(MistralModel.mistralSmall.info.supportsImageInput, "Small 4 is multimodal")
         #expect(MistralModel.mistralMedium.successor == .mistralLarge)
         #expect(MistralModel.mistralLarge.modelID == "mistral-large-4-0")
-        #expect(MistralModel.current.allSatisfy { $0.info.pricing != nil && $0.info.contextWindow == ($0 == .mistralLarge ? 1_000_000 : 262_144) })
+        #expect(MistralModel.mistralLarge.info.contextWindow == 1_000_000)
+        #expect(MistralModel.current.allSatisfy { $0.info.pricing != nil })
+        for preset in [MistralModel.mistralSmall, .ministral14B, .ministral8B, .ministral3B] {
+            #expect(preset.info.contextWindow == 262_144)
+        }
         #expect(GroqModel.gptOSS120B.info.pricing == LLMModelPricing(input: 0.33, output: 0.71))
         #expect(GroqModel.gptOSS20B.info.pricing == LLMModelPricing(input: 0.17, output: 0.36))
         #expect(KimiModel.currentWithImageInput == KimiModel.current, "every Kimi model takes images")

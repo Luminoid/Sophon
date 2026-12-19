@@ -5,6 +5,17 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- Gemini Helium is available as a free-tier preset and through the Gemini model feed. Mistral 5 Nano and Flash are paid preview presets. Update exhaustive switches over `GeminiModel` and `MistralModel` for the new cases.
+
+### Fixed
+
+- Stored `qwen3.5-plus` selections now follow [QwenCloud's recommended replacement](https://docs.qwencloud.com/changelog/model-deprecations/qwen3.5-legacy-models), `qwen3.8-flash`. The separate `qwen-plus` alias still resolves to `qwen3.7-plus`.
+- Groq's free access description now names the two eligible GPT-OSS presets and their per-minute and daily limits.
+
 ## [0.3.0] - 2026-12-17
 
 Sophon now supports Gemini, OpenAI-compatible services and Claude through one interface for chat, structured output, image input and model discovery. Existing Gemini apps can keep importing `SophonGemini`.
@@ -68,6 +79,7 @@ Initial release: a shared Gemini kernel extracted from three production iOS apps
 - 110 tests: client and decoding behavior, both retry-policy presets, model-store resolution matrix, media-before-text part ordering, `propertyOrdering` schema encoding, image-encoder pixel cap and ordering, string-catalog resolution lock.
 - Example app (`Example/`, XcodeGen-generated): API key and model settings, schema-constrained structured output, multi-turn chat, and the offline JSON extractor.
 
+[Unreleased]: https://github.com/Luminoid/Sophon/compare/0.3.0...HEAD
 [0.3.0]: https://github.com/Luminoid/Sophon/compare/0.2.0...0.3.0
 [0.2.0]: https://github.com/Luminoid/Sophon/compare/0.1.0...0.2.0
 [0.1.0]: https://github.com/Luminoid/Sophon/releases/tag/0.1.0

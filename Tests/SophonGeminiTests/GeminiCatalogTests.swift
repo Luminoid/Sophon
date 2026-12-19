@@ -21,7 +21,7 @@ struct GeminiCatalogTests {
         switch model {
         case .gemini25FlashLite, .gemini25Flash, .gemini25Pro, .gemini3Flash, .gemini31FlashLite,
              .gemini31Pro, .gemini35FlashLite, .gemini35Flash, .gemini36Flash, .gemini37Flash,
-             .gemini38Flash, .gemini4Carbon, .gemini4Hydrogen, .gemini4Neon:
+             .gemini38Flash, .gemini4Carbon, .gemini4Hydrogen, .gemini4Neon, .geminiHelium:
             true
         case .custom:
             false
@@ -31,7 +31,7 @@ struct GeminiCatalogTests {
     @Test
     func `Catalog audit is clean`() {
         #expect(LLMCatalogAudit.violations(in: GeminiModel.self) == [])
-        #expect(GeminiModel.verifiedOn == LLMModelInfo.day(2026, 12, 17))
+        #expect(GeminiModel.verifiedOn == LLMModelInfo.day(2026, 12, 19))
     }
 
     /// Consumer apps persist these. A key may join the end of the list; none
@@ -41,7 +41,7 @@ struct GeminiCatalogTests {
         #expect(GeminiModel.allStandardCases.map(\.storageKey) == [
             "gemini25FlashLite", "gemini25Flash", "gemini25Pro", "gemini3Flash", "gemini31FlashLite",
             "gemini31Pro", "gemini35FlashLite", "gemini35Flash", "gemini36Flash", "gemini37Flash",
-            "gemini38Flash", "gemini4Carbon", "gemini4Hydrogen", "gemini4Neon",
+            "gemini38Flash", "gemini4Carbon", "gemini4Hydrogen", "gemini4Neon", "geminiHelium",
         ])
         #expect(GeminiModel.allStandardCases.allSatisfy(Self.isPreset))
         #expect(!Self.isPreset(.custom("gemini-9-ultra")))
@@ -97,9 +97,10 @@ struct GeminiCatalogTests {
     @Test
     func `Generation and tier filters match the documented rosters`() {
         #expect(GeminiModel.current(minimumGeneration: 3) == [
-            .gemini31Pro, .gemini35FlashLite, .gemini36Flash, .gemini38Flash, .gemini4Carbon, .gemini4Hydrogen, .gemini4Neon,
+            .gemini31Pro, .gemini35FlashLite, .gemini36Flash, .gemini38Flash, .gemini4Carbon, .gemini4Hydrogen, .gemini4Neon, .geminiHelium,
         ])
-        #expect(GeminiModel.currentFreeTier.filter { $0.info.generation == 4 } == [.gemini4Hydrogen])
+        #expect(GeminiModel.currentFreeTier.filter { $0.info.generation == 4 } == [.gemini4Hydrogen, .geminiHelium])
+        #expect(GeminiModel.geminiHelium.info.releaseDate == LLMModelInfo.day(2026, 12, 18))
         #expect(!GeminiModel.currentFreeTier.contains(.gemini31Pro))
         #expect(GeminiModel.currentFreeTier.contains(.gemini38Flash))
     }
@@ -121,6 +122,7 @@ struct GeminiCatalogTests {
             (.gemini4Carbon, 4, 20),
             (.gemini4Hydrogen, 1.50, 7.50),
             (.gemini4Neon, 3, 15),
+            (.geminiHelium, 1.50, 7.50),
         ]
         for (preset, input, output) in cases {
             #expect(preset.info.pricing == LLMModelPricing(input: input, output: output))
@@ -133,7 +135,7 @@ struct GeminiCatalogTests {
     func `Sampling parameters are flagged per model generation`() {
         let ignoring: [GeminiModel] = [
             .gemini25Flash, .gemini25Pro, .gemini35FlashLite, .gemini35Flash, .gemini36Flash, .gemini37Flash, .gemini38Flash,
-            .gemini4Carbon, .gemini4Hydrogen, .gemini4Neon,
+            .gemini4Carbon, .gemini4Hydrogen, .gemini4Neon, .geminiHelium,
         ]
         for preset in ignoring {
             #expect(!preset.info.supportsTemperature, "\(preset.modelID) ignores sampling parameters")

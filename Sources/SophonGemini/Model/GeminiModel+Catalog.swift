@@ -7,9 +7,9 @@
 //  scoped by `GeminiClientConfiguration.availableModels` via `GeminiModelStore`.
 //
 //  Verified against Google AI Studio's models, deprecations, pricing and
-//  changelog pages on 2026-12-17. Hydrogen is the free Gemini 4 option.
-//  Flash 3.8 stays the default for now. Hydrogen uses more thinking by
-//  default and costs twice as much on paid keys through December 2026.
+//  changelog pages on 2026-12-19. Helium belongs to Gemini 4 despite the
+//  unnumbered model ID. Both Helium and Hydrogen have a free tier. Through
+//  December 2026 their paid rates are twice those of the default 3.8 Flash.
 //
 //  Since December 1, Google serves 2.5 Flash as 3.5 Flash-Lite and 2.5 Pro
 //  as 3.8 Flash, at the replacement models' rates. Keep the aliases callable
@@ -28,18 +28,18 @@ public extension GeminiModel {
         .gemini25FlashLite, .gemini25Flash, .gemini25Pro,
         .gemini3Flash, .gemini31FlashLite, .gemini31Pro,
         .gemini35FlashLite, .gemini35Flash, .gemini36Flash, .gemini37Flash, .gemini38Flash,
-        .gemini4Carbon, .gemini4Hydrogen, .gemini4Neon,
+        .gemini4Carbon, .gemini4Hydrogen, .gemini4Neon, .geminiHelium,
     ]
 
     /// The day this catalog was last checked against the provider's pages.
-    static let verifiedOn = LLMModelInfo.day(2026, 12, 17)
+    static let verifiedOn = LLMModelInfo.day(2026, 12, 19)
     /// Newest GA Flash model with a free tier.
     static let recommendedDefault: Self = .gemini38Flash
     /// GA Flash-Lite model with a free tier and no shutdown announced.
     static let recommendedFallback: Self = .gemini35FlashLite
 
     static let freeAccess: LLMProviderFreeAccess = .permanentTier(
-        note: "Gemini 4 Hydrogen and the 3.x Flash and Flash-Lite models have a rate-limited free tier. "
+        note: "Gemini Helium, Gemini 4 Hydrogen and the 3.x Flash and Flash-Lite models have a rate-limited free tier. "
             + "Gemini 4 Carbon, Gemini 4 Neon and Gemini 3.1 Pro require billing."
     )
 
@@ -138,6 +138,12 @@ public extension GeminiModel {
                 modelID: "gemini-4-neon", displayName: "Gemini 4 Neon", storageKey: "gemini4Neon",
                 tier: .paid, generation: 4.0, releaseDate: LLMModelInfo.day(2026, 11, 18),
                 pricing: LLMModelPricing(input: 3.00, output: 15.00), supportsTemperature: false, contextWindow: Self.contextWindow
+            )
+        case .geminiHelium:
+            LLMModelInfo(
+                modelID: "gemini-helium", displayName: "Gemini Helium", storageKey: "geminiHelium",
+                tier: .free, generation: 4.0, releaseDate: LLMModelInfo.day(2026, 12, 18),
+                pricing: LLMModelPricing(input: 1.50, output: 7.50), supportsTemperature: false, contextWindow: Self.contextWindow
             )
         case let .custom(id):
             LLMModelInfo.custom(Self.requestID(forCustom: id))

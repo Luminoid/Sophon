@@ -39,6 +39,7 @@ struct GeminiModelTests {
         #expect(GeminiModel.gemini4Carbon.modelID == "gemini-4-carbon")
         #expect(GeminiModel.gemini4Hydrogen.modelID == "gemini-4-hydrogen")
         #expect(GeminiModel.gemini4Neon.modelID == "gemini-4-neon")
+        #expect(GeminiModel.geminiHelium.modelID == "gemini-helium")
     }
 
     @Test

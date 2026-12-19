@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "revision": 2026121702,
+  "revision": 2026121901,
   "providers": {
     "gemini": [
       "gemini-3.1-pro-preview",
@@ -9,7 +9,8 @@
       "gemini-3.8-flash",
       "gemini-4-carbon",
       "gemini-4-hydrogen",
-      "gemini-4-neon"
+      "gemini-4-neon",
+      "gemini-helium"
     ],
     "openAI": [
       "gpt-6.3-astra",

@@ -5,7 +5,7 @@
 //  Alibaba Model Studio (Qwen) catalog. Verified against the international
 //  site (alibabacloud.com/help/en/model-studio: model pricing, text generation
 //  models, regions and endpoints, notices) and help.aliyun.com/zh/model-studio
-//  on 2026-12-17. The China site (dashscope.aliyuncs.com, Beijing region) and
+//  on 2026-12-19. The China site (dashscope.aliyuncs.com, Beijing region) and
 //  the international site (dashscope-intl.aliyuncs.com, Singapore region) are
 //  separate accounts and keys. Both grant a 90-day quota for eligible models
 //  in those regions only. Prices are the international site's
@@ -37,7 +37,7 @@ public extension QwenModel {
     ]
 
     /// The day this catalog was last checked against the provider's pages.
-    static let verifiedOn = LLMModelInfo.day(2026, 12, 17)
+    static let verifiedOn = LLMModelInfo.day(2026, 12, 19)
     /// The lowest-priced non-legacy vision model with a new-user quota on
     /// both endpoints. Singapore no longer offers a quota for 3.7 Flash.
     static let recommendedDefault: Self = .qwen4_35BA3B
@@ -138,12 +138,14 @@ public extension QwenModel {
         }
     }
 
+    /// QwenCloud recommends 3.8 Flash for 3.5 Plus in the January notice
+    /// and 3.7 Plus for the unversioned Plus alias in the March notice.
     /// `qwen-turbo` was retired on 2026-10-10. Alibaba points to the Qwen3.6
     /// and 3.7 series; 3.7 Flash is the cheapest current model there.
     var successor: Self? {
         switch self {
-        case .qwen35Plus, .qwenPlus: .qwen37Plus
-        case .qwen35Flash, .qwenFlash: .qwen38Flash
+        case .qwenPlus: .qwen37Plus
+        case .qwen35Plus, .qwen35Flash, .qwenFlash: .qwen38Flash
         case .qwenTurbo: .qwen37Flash
         default: nil
         }

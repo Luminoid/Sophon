@@ -2,8 +2,10 @@
 //  MistralModel+Catalog.swift
 //  SophonOpenAI
 //
-//  Verified 2026-12-17 against docs.mistral.ai/models, /inference/pricing
+//  Verified 2026-12-19 against docs.mistral.ai/models, /inference/pricing
 //  and /admin/billing-usage/usage-limits. Free mode excludes API calls.
+//  Nano and Flash are public previews. Pin their 5.0 IDs and keep the
+//  recommended pair on generally available models.
 //  Large 4 is generally available. Use its published ID for the Large line.
 //  Mistral recommends it for Medium 3.5, which retires on 2027-04-30.
 //
@@ -12,9 +14,9 @@ import Foundation
 import SophonCore
 
 public extension MistralModel {
-    static let allStandardCases: [Self] = [.mistralMedium, .mistralSmall, .mistralLarge, .ministral14B, .ministral8B, .ministral3B]
+    static let allStandardCases: [Self] = [.mistral5Nano, .mistral5Flash, .mistralMedium, .mistralSmall, .mistralLarge, .ministral14B, .ministral8B, .ministral3B]
     /// The day this catalog was last checked against the provider's pages.
-    static let verifiedOn = LLMModelInfo.day(2026, 12, 17)
+    static let verifiedOn = LLMModelInfo.day(2026, 12, 19)
     static let recommendedDefault: Self = .mistralSmall
     static let recommendedFallback: Self = .ministral8B
 
@@ -24,6 +26,18 @@ public extension MistralModel {
 
     var info: LLMModelInfo {
         switch self {
+        case .mistral5Nano:
+            LLMModelInfo(
+                modelID: "mistral-5-0-nano", displayName: "Mistral 5 Nano", storageKey: "mistral5Nano",
+                generation: 5.0, releaseDate: LLMModelInfo.day(2026, 12, 17), pricing: LLMModelPricing(input: 0.105, output: 0.30),
+                contextWindow: 1_000_000
+            )
+        case .mistral5Flash:
+            LLMModelInfo(
+                modelID: "mistral-5-0-flash", displayName: "Mistral 5 Flash", storageKey: "mistral5Flash",
+                generation: 5.0, releaseDate: LLMModelInfo.day(2026, 12, 17), pricing: LLMModelPricing(input: 0.21, output: 0.60),
+                contextWindow: 1_000_000
+            )
         case .mistralMedium:
             LLMModelInfo(
                 modelID: "mistral-medium-latest", displayName: "Mistral Medium 3.5", storageKey: "mistralMedium",
