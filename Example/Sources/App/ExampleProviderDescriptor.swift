@@ -77,7 +77,7 @@ struct ExampleModelOption {
 
     /// Currencies are an open set: the two the catalogs quote get their
     /// symbol, any other its ISO 4217 code.
-    private static func price(_ perMillion: Double, in currency: LLMCurrency) -> String {
+    static func price(_ perMillion: Double, in currency: LLMCurrency) -> String {
         switch currency {
         case .usd: "$" + perMillion.formatted(.number.precision(.fractionLength(2 ... 3)))
         case .cny: "¥" + perMillion.formatted(.number.precision(.fractionLength(0 ... 3)))
@@ -249,6 +249,8 @@ struct ExampleProviderDescriptor {
     let keyRequirement: String?
     /// The day the catalog's presets were last checked against the provider's pages.
     let catalogVerifiedOn: Date
+    /// Current catalog data, independent of credentials, the picker and its saved selection.
+    let comparisonModels: (LLMModelFeed.Snapshot?) -> [ComparisonModel]
     /// What `listModels` returns, for the Settings footnote.
     let listModelsNote: String
     let listModels: @MainActor () async throws -> [LLMRemoteModel]
@@ -305,6 +307,15 @@ struct ExampleProviderDescriptor {
         keyHintURL = client.keyHintURL
         self.keyRequirement = keyRequirement
         catalogVerifiedOn = Client.Model.verifiedOn
+        let name = client.providerDisplayName
+        comparisonModels = { snapshot in
+            let models: [LLMModelInfo] = if let provider, provider.supports(Client.Model.self) {
+                provider.models(from: snapshot)
+            } else {
+                Client.Model.current.map(\.info)
+            }
+            return models.map { ComparisonModel(provider: name, catalogKey: catalogKey, info: $0, verifiedOn: Client.Model.verifiedOn) }
+        }
         self.listModelsNote = listModelsNote
         self.listModels = listModels ?? { try await client.listModels() }
         encodeImages = { try await client.encodeImages($0, maxDimension: LLMImageEncoder.maxImageDimension, quality: LLMImageEncoder.imageCompressionQuality) }

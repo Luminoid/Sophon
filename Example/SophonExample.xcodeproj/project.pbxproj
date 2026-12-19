@@ -7,6 +7,8 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		001CE661004BA4AC7954E153 /* ModelComparisonDetailViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = EF69006642BDFE2A047CE8D8 /* ModelComparisonDetailViewController.swift */; };
+		07F06636D1ED2FB0F849F7E7 /* ModelComparisonViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAC36A95359E626F3031EC18 /* ModelComparisonViewController.swift */; };
 		12557EB15D7F468F0A70624E /* SophonCore in Frameworks */ = {isa = PBXBuildFile; productRef = BC381A338AE36F3A0C9DD5EE /* SophonCore */; };
 		145BC2BB220075833332C007 /* ExampleCatalogViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = FECAC7075A765A3624E017FD /* ExampleCatalogViewController.swift */; };
 		1F90BDBF9E95B44C64D4CEF9 /* SophonOpenAI in Frameworks */ = {isa = PBXBuildFile; productRef = C6A8159A7AC792BB02755F28 /* SophonOpenAI */; };
@@ -21,10 +23,13 @@
 		7C882E2745E77F26BD927BC2 /* ExampleAPIKeySectionView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5466E819F16A43AFCFD06B82 /* ExampleAPIKeySectionView.swift */; };
 		89BCDCF5FBE8AB249D26144E /* ProviderSettingsViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 817D160F3D3124E6DCADCFC8 /* ProviderSettingsViewController.swift */; };
 		8B1CBB75B4AEC5297EF10CBA /* ExampleGenerationPageViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = BABB28267F37C92308547B03 /* ExampleGenerationPageViewController.swift */; };
+		8C55D2D7BBAEB3689DCCC414 /* ComparisonModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = EFC7DCE8D8A240ACBF5B35DB /* ComparisonModel.swift */; };
 		91C62318188EF45209B0D3B6 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = CD822178A4E26B83754A9FB7 /* Assets.xcassets */; };
 		94155B6CA63D737E0E24EB71 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 76207D49CA60CD9B0BF527D1 /* PrivacyInfo.xcprivacy */; };
 		9754C70C18E542DC3B4CF6B3 /* SettingsViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 11DBD609ED1BFB9B8C03EFB3 /* SettingsViewController.swift */; };
 		AB9B77F102A5B2FE89BDEC92 /* ExampleConfigurations.swift in Sources */ = {isa = PBXBuildFile; fileRef = 34389051649224B612B4500F /* ExampleConfigurations.swift */; };
+		B53E93B84C479D670E913088 /* ModelComparisonTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AF7A78E769EE81BCBAC80DE9 /* ModelComparisonTests.swift */; };
+		BAC4AB807995C896EF060467 /* ModelComparisonCell.swift in Sources */ = {isa = PBXBuildFile; fileRef = B8BDBAFAC537AB6649DA9AC8 /* ModelComparisonCell.swift */; };
 		C96DFA91819BB02FD247F186 /* SophonAnthropic in Frameworks */ = {isa = PBXBuildFile; productRef = 663CC99D6EF5D6579C4A8AF1 /* SophonAnthropic */; };
 		D33056275A48C4225B2C5E40 /* ExampleProviders.swift in Sources */ = {isa = PBXBuildFile; fileRef = FBE7E7726148640F23B8CA62 /* ExampleProviders.swift */; };
 		DE40B570D9275F26E5D695F7 /* ExampleControls.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9AE933132F9278ED49F7DAB6 /* ExampleControls.swift */; };
@@ -33,6 +38,16 @@
 		F60C1967FBDBDDC2DC1E741A /* JSONExtractorViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 375238F324744E0919E4F53F /* JSONExtractorViewController.swift */; };
 		FC89F625278525B535C7EDCA /* SceneDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = C9959ACC6EF0681D6DDDFBEC /* SceneDelegate.swift */; };
 /* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		EE4B5D2EA9D8719B0D0217D5 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 9D2CD7AC0C506E7F97A61B34 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 30B08ABAF8819D0EDCA1E20D;
+			remoteInfo = SophonExample;
+		};
+/* End PBXContainerItemProxy section */
 
 /* Begin PBXFileReference section */
 		11DBD609ED1BFB9B8C03EFB3 /* SettingsViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsViewController.swift; sourceTree = "<group>"; };
@@ -48,14 +63,20 @@
 		817D160F3D3124E6DCADCFC8 /* ProviderSettingsViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProviderSettingsViewController.swift; sourceTree = "<group>"; };
 		9AE933132F9278ED49F7DAB6 /* ExampleControls.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExampleControls.swift; sourceTree = "<group>"; };
 		A6A3DBEBD3ADD3023E601304 /* ExampleLog.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExampleLog.swift; sourceTree = "<group>"; };
+		AAC36A95359E626F3031EC18 /* ModelComparisonViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ModelComparisonViewController.swift; sourceTree = "<group>"; };
+		AF7A78E769EE81BCBAC80DE9 /* ModelComparisonTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ModelComparisonTests.swift; sourceTree = "<group>"; };
 		B6F0C858F4837E212A8E2D85 /* Sophon */ = {isa = PBXFileReference; lastKnownFileType = folder; name = Sophon; path = ..; sourceTree = SOURCE_ROOT; };
 		B85E945F18AE969CEBBDD5B0 /* AppDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppDelegate.swift; sourceTree = "<group>"; };
+		B8BDBAFAC537AB6649DA9AC8 /* ModelComparisonCell.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ModelComparisonCell.swift; sourceTree = "<group>"; };
 		BABB28267F37C92308547B03 /* ExampleGenerationPageViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExampleGenerationPageViewController.swift; sourceTree = "<group>"; };
 		C9959ACC6EF0681D6DDDFBEC /* SceneDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SceneDelegate.swift; sourceTree = "<group>"; };
 		CD822178A4E26B83754A9FB7 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		D132BB14985B4F0A059F3AC9 /* SophonExampleTests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = SophonExampleTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		E0FDDF967198596EC80B5B7B /* ChatViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatViewController.swift; sourceTree = "<group>"; };
 		E54BB3ADBE8B3F7B5F0FA582 /* ExampleChatTemplate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExampleChatTemplate.swift; sourceTree = "<group>"; };
 		EB7346D75170DFAE92652B20 /* ImageInputViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ImageInputViewController.swift; sourceTree = "<group>"; };
+		EF69006642BDFE2A047CE8D8 /* ModelComparisonDetailViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ModelComparisonDetailViewController.swift; sourceTree = "<group>"; };
+		EFC7DCE8D8A240ACBF5B35DB /* ComparisonModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ComparisonModel.swift; sourceTree = "<group>"; };
 		FBE7E7726148640F23B8CA62 /* ExampleProviders.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExampleProviders.swift; sourceTree = "<group>"; };
 		FECAC7075A765A3624E017FD /* ExampleCatalogViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExampleCatalogViewController.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
@@ -81,6 +102,7 @@
 				D6D0410069D27FBF60A4F113 /* Packages */,
 				9368E76BAE23560707A26A9B /* Resources */,
 				7CB33062BA7C97984241A4B1 /* Sources */,
+				3B9ACC0C4008A3ABA4AC37D8 /* Tests */,
 				8252B20CD45BD38670493939 /* Products */,
 			);
 			sourceTree = "<group>";
@@ -97,11 +119,31 @@
 			path = Catalog;
 			sourceTree = "<group>";
 		};
+		3B9ACC0C4008A3ABA4AC37D8 /* Tests */ = {
+			isa = PBXGroup;
+			children = (
+				AF7A78E769EE81BCBAC80DE9 /* ModelComparisonTests.swift */,
+			);
+			path = Tests;
+			sourceTree = "<group>";
+		};
+		516724D8DABA0E83D909A9D2 /* Comparison */ = {
+			isa = PBXGroup;
+			children = (
+				EFC7DCE8D8A240ACBF5B35DB /* ComparisonModel.swift */,
+				B8BDBAFAC537AB6649DA9AC8 /* ModelComparisonCell.swift */,
+				EF69006642BDFE2A047CE8D8 /* ModelComparisonDetailViewController.swift */,
+				AAC36A95359E626F3031EC18 /* ModelComparisonViewController.swift */,
+			);
+			path = Comparison;
+			sourceTree = "<group>";
+		};
 		7CB33062BA7C97984241A4B1 /* Sources */ = {
 			isa = PBXGroup;
 			children = (
 				C23263A9A0DFE1B5AD252FB4 /* App */,
 				265332B75B6731F17379CDD1 /* Catalog */,
+				516724D8DABA0E83D909A9D2 /* Comparison */,
 				BF85726372E5BBE786C9BE0F /* Examples */,
 			);
 			path = Sources;
@@ -111,6 +153,7 @@
 			isa = PBXGroup;
 			children = (
 				7CB907E84264F535C6D43C18 /* SophonExample.app */,
+				D132BB14985B4F0A059F3AC9 /* SophonExampleTests.xctest */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -163,6 +206,24 @@
 /* End PBXGroup section */
 
 /* Begin PBXNativeTarget section */
+		1E32682356046252A1A22415 /* SophonExampleTests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = EAB9385C0CBA04027E7E3453 /* Build configuration list for PBXNativeTarget "SophonExampleTests" */;
+			buildPhases = (
+				F9DEB587D24AB6F953A66956 /* Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				389179226E5B4C5AED287036 /* PBXTargetDependency */,
+			);
+			name = SophonExampleTests;
+			packageProductDependencies = (
+			);
+			productName = SophonExampleTests;
+			productReference = D132BB14985B4F0A059F3AC9 /* SophonExampleTests.xctest */;
+			productType = "com.apple.product-type.bundle.unit-test";
+		};
 		30B08ABAF8819D0EDCA1E20D /* SophonExample */ = {
 			isa = PBXNativeTarget;
 			buildConfigurationList = 0D039CFA0EB5BED72B0D72C0 /* Build configuration list for PBXNativeTarget "SophonExample" */;
@@ -195,6 +256,9 @@
 				BuildIndependentTargetsInParallel = YES;
 				LastUpgradeCheck = 2600;
 				TargetAttributes = {
+					1E32682356046252A1A22415 = {
+						DevelopmentTeam = "";
+					};
 					30B08ABAF8819D0EDCA1E20D = {
 						ProvisioningStyle = Automatic;
 					};
@@ -218,6 +282,7 @@
 			projectRoot = "";
 			targets = (
 				30B08ABAF8819D0EDCA1E20D /* SophonExample */,
+				1E32682356046252A1A22415 /* SophonExampleTests */,
 			);
 		};
 /* End PBXProject section */
@@ -241,6 +306,7 @@
 			files = (
 				E39EE228CA37DE4A2FA0139A /* AppDelegate.swift in Sources */,
 				589409002E6607A8FE411EB2 /* ChatViewController.swift in Sources */,
+				8C55D2D7BBAEB3689DCCC414 /* ComparisonModel.swift in Sources */,
 				7C882E2745E77F26BD927BC2 /* ExampleAPIKeySectionView.swift in Sources */,
 				145BC2BB220075833332C007 /* ExampleCatalogViewController.swift in Sources */,
 				6A1689559EE410DBF66755FC /* ExampleChatTemplate.swift in Sources */,
@@ -254,6 +320,9 @@
 				D33056275A48C4225B2C5E40 /* ExampleProviders.swift in Sources */,
 				608929134646B78B76D353C0 /* ImageInputViewController.swift in Sources */,
 				F60C1967FBDBDDC2DC1E741A /* JSONExtractorViewController.swift in Sources */,
+				BAC4AB807995C896EF060467 /* ModelComparisonCell.swift in Sources */,
+				001CE661004BA4AC7954E153 /* ModelComparisonDetailViewController.swift in Sources */,
+				07F06636D1ED2FB0F849F7E7 /* ModelComparisonViewController.swift in Sources */,
 				89BCDCF5FBE8AB249D26144E /* ProviderSettingsViewController.swift in Sources */,
 				FC89F625278525B535C7EDCA /* SceneDelegate.swift in Sources */,
 				9754C70C18E542DC3B4CF6B3 /* SettingsViewController.swift in Sources */,
@@ -261,7 +330,23 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		F9DEB587D24AB6F953A66956 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				B53E93B84C479D670E913088 /* ModelComparisonTests.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		389179226E5B4C5AED287036 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 30B08ABAF8819D0EDCA1E20D /* SophonExample */;
+			targetProxy = EE4B5D2EA9D8719B0D0217D5 /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
 
 /* Begin XCBuildConfiguration section */
 		1F5CE81147967EC84AFAF876 /* Debug */ = {
@@ -320,7 +405,6 @@
 				MTL_FAST_MATH = YES;
 				ONLY_ACTIVE_ARCH = YES;
 				PRODUCT_NAME = "$(TARGET_NAME)";
-				SDKROOT = auto;
 				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
 				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
 				SWIFT_VERSION = 5.0;
@@ -388,6 +472,25 @@
 			};
 			name = Release;
 		};
+		6D479AAB2885CE3CD0186277 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				DEVELOPMENT_TEAM = "";
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = dev.luminoid.sophon.example.tests;
+				SDKROOT = iphoneos;
+				SWIFT_VERSION = 6.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/SophonExample.app/SophonExample";
+			};
+			name = Release;
+		};
 		6E0B5C83B9E3413A1A0B556E /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
@@ -437,12 +540,30 @@
 				MTL_ENABLE_DEBUG_INFO = NO;
 				MTL_FAST_MATH = YES;
 				PRODUCT_NAME = "$(TARGET_NAME)";
-				SDKROOT = auto;
 				SWIFT_COMPILATION_MODE = wholemodule;
 				SWIFT_OPTIMIZATION_LEVEL = "-O";
 				SWIFT_VERSION = 5.0;
 			};
 			name = Release;
+		};
+		8AB046AF2FE654A5582B150A /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				DEVELOPMENT_TEAM = "";
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = dev.luminoid.sophon.example.tests;
+				SDKROOT = iphoneos;
+				SWIFT_VERSION = 6.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/SophonExample.app/SophonExample";
+			};
+			name = Debug;
 		};
 /* End XCBuildConfiguration section */
 
@@ -461,6 +582,15 @@
 			buildConfigurations = (
 				1F5CE81147967EC84AFAF876 /* Debug */,
 				6E0B5C83B9E3413A1A0B556E /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		EAB9385C0CBA04027E7E3453 /* Build configuration list for PBXNativeTarget "SophonExampleTests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				8AB046AF2FE654A5582B150A /* Debug */,
+				6D479AAB2885CE3CD0186277 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Debug;

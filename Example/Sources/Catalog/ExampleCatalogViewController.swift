@@ -32,7 +32,15 @@ private let settingsItem = ExampleItem(
 
 private let exampleSections: [ExampleSection] = [
     // Keys first: the generation demos need a stored API key.
-    ExampleSection(title: "Setup", items: [settingsItem]),
+    ExampleSection(title: "Setup", items: [
+        settingsItem,
+        ExampleItem(
+            title: "Compare Models",
+            subtitle: "Prices, context windows and capabilities",
+            iconName: "rectangle.split.2x1",
+            makeViewController: { ModelComparisonViewController() }
+        ),
+    ]),
     ExampleSection(title: "Generation", items: [
         ExampleItem(
             title: "Structured Output",

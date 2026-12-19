@@ -13,6 +13,9 @@ targets:
   SophonExample:
     type: application
     supportedDestinations: [iOS]
+    scheme:
+      testTargets:
+        - SophonExampleTests
     sources:
       - Sources
       - Resources
@@ -47,3 +50,17 @@ targets:
       configs:
         debug:
           SWIFT_ACTIVE_COMPILATION_CONDITIONS: DEBUG
+
+  SophonExampleTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - Tests
+    dependencies:
+      - target: SophonExample
+    settings:
+      base:
+        SWIFT_VERSION: "6.0"
+        GENERATE_INFOPLIST_FILE: true
+        DEVELOPMENT_TEAM: ""
+        PRODUCT_BUNDLE_IDENTIFIER: dev.luminoid.sophon.example.tests

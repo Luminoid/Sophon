@@ -123,6 +123,8 @@ jobs:
         run: make test SIM_DESTINATION="$SIM_DESTINATION"
       - name: Example app
         run: make build-example SIM_DESTINATION="$SIM_DESTINATION"
+      - name: Example app tests
+        run: xcodebuild test -project Example/SophonExample.xcodeproj -scheme SophonExample -destination "$SIM_DESTINATION" -quiet
 
   platforms:
     name: Mac Catalyst and macOS builds

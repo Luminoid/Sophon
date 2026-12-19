@@ -355,6 +355,10 @@ Watch it live with `log stream --level debug --predicate 'subsystem == "dev.lumi
 
 ## Example App
 
+Open **Setup → Compare Models** to browse all current presets offline without an API key. Search by name, provider or model ID, and filter by provider, free tier or image input. Tap **Input**, **Output** or **Context** to sort, then tap again to reverse the order. Prices are per million tokens and sort within each currency. A model can offer a free tier and still have paid rates.
+
+Tap one model, then another to see their prices, capabilities and catalog dates side by side. The first choice stays selected across searches and filters. Comparing models leaves your settings unchanged. Regional endpoints share one row per model and use the catalog’s international price list. Models added by a manual refresh show their names and IDs, with unverified details marked unknown.
+
 The `Example/` directory contains a small iOS catalog app exercising the package end to end: a provider list (all fourteen endpoints, grouped by how each can be used for free; the China and international sites of Qwen, GLM, and Kimi are rows of their own, each with its own key, switch, and model) with per-provider API key and model settings (the stored key shows its last four characters, can be revealed in full until the app leaves the foreground, and copies to a device-local clipboard that clears after a minute), catalog metadata, and live model listing (OpenRouter lists its free roster, and valid IDs can be picked as custom models), a provider-and-model picker on the generation pages, schema-constrained structured output, multi-turn chat with a system message and a menu of test messages that each carry a catch (a letter count, a negative constraint, an instruction hidden in the data, a two-turn recall), a picture and a question sent through `encodeImages`, and the offline JSON extractor (no API key needed).
 
 Chat keeps the conversation across model changes. Switching provider or region, replacing the key or deleting it cancels a pending turn and starts a fresh history. Earlier messages stay visible in the transcript. Changing the key also clears that provider’s live API listing.
@@ -382,6 +386,8 @@ make test        # xcodebuild, iOS simulator (canonical)
 make test-host   # swift test (fast, Foundation-only surface)
 make catalog-check # catalogs against today's date: passed shutdowns, stale verification
 make build-example # the Example app for the simulator, unsigned
+xcodebuild test -project Example/SophonExample.xcodeproj -scheme SophonExample \
+  -destination 'platform=iOS Simulator,name=iPhone 17,OS=26.2' # Example app tests
 ```
 
 `make build-example` checks that the Example compiles. It builds without signing, and an unsigned app cannot reach the Keychain (every provider reads "key unreadable"), so run the app from Xcode to use it.

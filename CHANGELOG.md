@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Compare Models** in the Example app lets you search current models offline, sort prices and context windows, and compare two models side by side without an API key.
 - Gemini Helium is available as a free-tier preset and through the Gemini model feed. Mistral 5 Nano and Flash are paid preview presets. Update exhaustive switches over `GeminiModel` and `MistralModel` for the new cases.
 - `LLMSupportedProvider.models(from:)` now shows optional display names for downloaded models. Existing feeds and saved IDs keep working. Older apps can still read the ID lists.
 
